@@ -8,119 +8,156 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <img src="icon.svg" alt="" width="26" height="26">
-  <h1>System Monitor</h1>
-  <nav id="tabs" aria-label="Pages"></nav>
-  <span id="connection" role="status"></span>
-  <button id="theme" class="quiet" title="Switch between light and dark">Theme</button>
+<header id="toolbar">
+  <div class="brand"><span class="logo" aria-hidden="true">◈</span><h1>system <b>monitor</b></h1><span id="page-name"></span></div>
+  <div class="group">
+    <button id="log">Start logging</button>
+    <button id="reset" title="Start lowest, highest and average afresh">Reset min/max</button>
+    <button id="hold" title="Stop the figures so you can read them">Hold</button>
+    <button id="float" title="Keep the plotted sensors in a small window on top of others">Float</button>
+  </div>
+  <div class="group">
+    <span id="test-pill" class="pill">Idle</span><span id="test-text" class="mono signal"></span>
+    <button id="stop-test" class="danger" hidden>Stop</button>
+  </div>
+  <div class="group right">
+    <button id="system-report" title="Hardware, drivers and sensors in one web page">Save report</button>
+    <button id="theme" title="Switch between light and dark">Theme</button>
+  </div>
 </header>
+<nav id="rail" aria-label="Pages"></nav>
 <div id="banner" role="alert" hidden></div>
 <main>
-  <section id="overview">
-    <div id="tiles" class="tiles"></div>
-    <div class="columns">
-      <div class="card"><h2>CPU threads</h2><div id="threads" class="threads"></div></div>
-      <div class="card"><h2>Busiest programs</h2><div class="scroll"><table id="processes"></table></div></div>
+  <section id="overview" class="page">
+    <div id="tiles"></div>
+    <div class="grid3">
+      <div class="panel"><h2>CPU threads <span id="cpu-summary"></span></h2><div class="body"><div id="threads"></div></div></div>
+      <div class="panel"><h2>Programs</h2><div class="body"><table id="processes"></table></div></div>
+      <div class="panel"><h2>Temperatures</h2><div class="body"><table id="hot"></table></div></div>
+      <div class="panel"><h2>Power, fans and voltages</h2><div class="body"><table id="supply"></table></div></div>
+      <div class="panel"><h2>Drives</h2><div class="body"><table id="drives"></table></div></div>
+      <div class="panel"><h2>Network</h2><div class="body"><table id="networks"></table></div></div>
     </div>
     <div id="notes"></div>
   </section>
 
-  <section id="sensors" hidden>
-    <div class="bar">
-      <input id="filter" type="search" placeholder="Search sensors" aria-label="Search sensors">
-      <select id="category" aria-label="Category"></select>
-      <button id="reset">Reset min, max and average</button>
-      <button id="log">Start logging</button>
-      <span id="log-status" class="muted"></span>
-    </div>
-    <p class="muted">Tick sensors to plot them on the Graphs page.</p>
-    <div class="scroll card"><table id="sensor-table"></table></div>
-  </section>
-
-  <section id="graphs" hidden>
-    <div class="bar">
-      <select id="range" aria-label="Time range">
-        <option value="60">Last minute</option>
-        <option value="300" selected>Last 5 minutes</option>
-        <option value="900">Last 15 minutes</option>
-        <option value="3600">Last hour</option>
-        <option value="86400">Everything recorded</option>
-      </select>
-      <select id="add-sensor" aria-label="Add a sensor"></select>
-      <button id="clear-graphs" class="quiet">Clear</button>
-      <span class="spacer"></span>
-      <select id="export-scope" aria-label="Sensors to export">
-        <option value="plotted">Plotted sensors</option>
-        <option value="all">All sensors</option>
-      </select>
-      <select id="export-format" aria-label="File format"></select>
-      <button id="export">Export data</button>
-    </div>
-    <div id="chips" class="chips"></div>
-    <div id="charts"></div>
-  </section>
-
-  <section id="benchmarks" hidden>
-    <div class="columns wide-left">
-      <form id="test-form" class="card">
-        <h2>Set up a run</h2>
-        <div class="fields">
-          <label>Test
-            <select name="test">
-              <option value="cpu">CPU</option>
-              <option value="memory">Memory</option>
-              <option value="gpu">GPU</option>
-              <option value="vram">GPU memory</option>
-              <option value="power">CPU and GPU together</option>
-            </select></label>
-          <label>Seconds per run <input name="seconds" type="number" min="3" max="86400" value="30" required></label>
-          <label data-for="cpu memory power">Threads <input name="threads" placeholder="all" inputmode="numeric" pattern="[0-9, ]*">
-            <small>Several values, such as 1, 4, 8, make one run each.</small></label>
-          <fieldset data-for="cpu power" id="simd"><legend>Instruction sets</legend></fieldset>
-          <label data-for="memory vram">Memory, MiB <input name="memory" placeholder="automatic" inputmode="numeric" pattern="[0-9, ]*">
-            <small>Several values make one run each.</small></label>
-          <fieldset data-for="gpu vram power" id="gpus"><legend>GPUs</legend></fieldset>
-          <label data-for="cpu memory power">CPU limit, °C <input name="cpu_limit" type="number" min="40" max="110" value="95" required></label>
-          <label data-for="gpu vram power">GPU limit, °C <input name="gpu_limit" type="number" min="40" max="110" value="88" required></label>
-          <label>Pause between runs, s <input name="pause" type="number" min="0" max="600" value="10" required></label>
-          <label class="check"><input name="keep_going" type="checkbox"> Keep going after a wrong result</label>
-        </div>
-        <p id="plan" class="muted"></p>
-        <button class="primary">Start</button>
-        <p class="muted">Tests load the hardware fully. A run stops by itself when a temperature limit is reached. Save your work first on a PC you do not trust yet.</p>
-      </form>
-      <div class="card"><h2>Now running</h2><div id="running"></div></div>
-    </div>
-    <div class="card">
-      <h2>Compare runs</h2>
+  <section id="sensors" class="page split" hidden>
+    <div class="panel list">
       <div class="bar">
-        <button id="select-all" class="quiet">Select all</button>
-        <button id="select-none" class="quiet">Select none</button>
-        <span class="spacer"></span>
-        <select id="report-format" aria-label="File format"></select>
-        <button id="export-reports">Export selected</button>
-        <button id="delete-reports" class="quiet">Delete selected</button>
+        <input id="filter" type="search" placeholder="Search sensors" aria-label="Search sensors">
+        <select id="category" aria-label="Category"></select>
+        <label><input id="show-hidden" type="checkbox"> hidden ones too</label>
+        <span class="spacer"></span><span id="sensor-count" class="muted"></span>
       </div>
-      <div id="comparison"></div>
-      <div class="scroll"><table id="reports"></table></div>
+      <div class="body"><table id="sensor-table" class="lines"></table></div>
+    </div>
+    <aside class="panel" id="inspector">
+      <div class="body">
+        <div id="inspected"></div>
+        <form id="custom-form">
+          <h3>Calculated sensors</h3>
+          <div id="customs"></div>
+          <label class="field"><span>Name</span><input name="name" required maxlength="200"></label>
+          <label class="field"><span>Value</span><select name="op">
+            <option value="highest">highest of</option><option value="lowest">lowest of</option><option value="average">average of</option>
+            <option value="sum">sum of</option><option value="difference">first minus the rest</option></select></label>
+          <p class="muted">Uses the plotted sensors, in the order they were ticked. All must measure the same thing.</p>
+          <button>Add calculated sensor</button>
+        </form>
+      </div>
+    </aside>
+  </section>
+
+  <section id="graphs" class="page split left" hidden>
+    <aside class="panel" id="channels">
+      <h2>Channels</h2>
+      <div class="bar"><select id="add-sensor" aria-label="Add a sensor"></select><button id="clear-graphs">None</button></div>
+      <div class="body"><div id="channel-list"></div></div>
+    </aside>
+    <div class="column">
+      <div class="panel bar">
+        <label>Window <select id="range">
+          <option value="60">1 min</option><option value="300" selected>5 min</option><option value="900">15 min</option>
+          <option value="3600">1 h</option><option value="86400">whole record</option></select></label>
+        <label><input id="lanes" type="checkbox"> a lane each</label>
+        <span class="spacer"></span>
+        <label>Export <select id="export-scope"><option value="plotted">plotted sensors</option><option value="all">all sensors</option></select></label>
+        <select id="export-format" aria-label="File format"></select>
+        <button id="export">Export data</button>
+      </div>
+      <div id="charts"></div>
+      <div class="panel"><div class="body"><table id="channel-stats" class="lines"></table></div></div>
     </div>
   </section>
 
-  <section id="drivers" hidden>
-    <div class="bar">
-      <button id="scan">Scan again</button>
-      <label class="check"><input id="only-problems" type="checkbox"> Only what needs attention</label>
+  <section id="benchmarks" class="page tests" hidden>
+    <form id="test-form" class="panel">
+      <h2>Set up a run</h2>
+      <div class="body">
+        <label class="field"><span>Test</span><select name="test">
+          <optgroup label="Stability and speed">
+            <option value="cpu">CPU</option><option value="linpack">Linpack</option><option value="memory">Memory</option>
+            <option value="gpu">GPU</option><option value="vram">GPU memory</option><option value="storage">Drive</option></optgroup>
+          <optgroup label="Several at once">
+            <option value="cpu-ram">CPU + memory</option><option value="power">CPU + GPU (power supply)</option><option value="combined">Everything</option></optgroup>
+          <optgroup label="Measure only">
+            <option value="latency">Cache and memory speed</option><option value="monitor">Monitoring, no load</option></optgroup>
+        </select></label>
+        <p id="about-test" class="muted"></p>
+        <label class="field"><span>Seconds per run</span><input name="seconds" type="number" min="3" max="86400" value="30" required></label>
+        <label class="field" data-for="cpu linpack memory cpu-ram power combined storage"><span>Threads</span><input name="threads" placeholder="automatic, or 1, 4, 8" inputmode="numeric" pattern="[0-9, ]*"></label>
+        <label class="field" data-for="cpu cpu-ram power combined latency"><span>Only on CPUs</span><input name="cores" placeholder="all, or 0, 2" inputmode="numeric" pattern="[0-9, ]*"></label>
+        <label class="field" data-for="cpu"><span>Core by core</span><input name="cycle" type="number" min="1" max="3600" placeholder="off, or seconds each"></label>
+        <fieldset class="field" data-for="cpu linpack cpu-ram power combined latency" id="simd"><legend>Instructions</legend><div></div></fieldset>
+        <fieldset class="field" data-for="cpu cpu-ram gpu power combined" id="load"><legend>Load</legend><div>
+          <label><input type="checkbox" value="steady" checked> steady</label><label title="Climbs from light to full, again and again"><input type="checkbox" value="sweep"> sweeping</label>
+          <label title="Jumps between idle and full load twice a second"><input type="checkbox" value="switch"> switching</label></div></fieldset>
+        <label class="field" data-for="linpack memory cpu-ram combined storage"><span id="memory-name">Memory, MiB</span><input name="memory" placeholder="automatic" inputmode="numeric" pattern="[0-9, ]*"></label>
+        <label class="field" data-for="vram combined"><span>GPU memory, MiB</span><input name="vram" placeholder="1024" inputmode="numeric" pattern="[0-9, ]*"></label>
+        <fieldset class="field" data-for="gpu vram power combined" id="gpus"><legend>GPUs</legend><div></div></fieldset>
+        <label class="field" data-for="gpu vram power combined"><span>All chosen at once</span><input name="together" type="checkbox"></label>
+        <fieldset class="field" data-for="storage" id="folders"><legend>Drives</legend><div></div></fieldset>
+        <label class="field"><span>CPU limit, °C</span><input name="cpu_limit" type="number" min="40" max="110" value="95" required></label>
+        <label class="field"><span>GPU limit, °C</span><input name="gpu_limit" type="number" min="40" max="110" value="88" required></label>
+        <label class="field"><span>Pause between, s</span><input name="pause" type="number" min="0" max="600" value="10" required></label>
+        <label class="field"><span>Go on after errors</span><input name="keep_going" type="checkbox"></label>
+        <p id="plan" class="muted"></p>
+        <div class="bar"><button class="primary">▶ Run</button><button type="button" id="enqueue">Add to schedule</button></div>
+        <p class="muted">Several values make one run each, to compare. Tests load the hardware fully; save your work first.</p>
+        <h3>Schedule</h3>
+        <div class="bar"><select id="saved-plans" aria-label="Saved schedules"></select><button type="button" id="delete-plan">Delete</button></div>
+        <ol id="queue"></ol>
+        <div class="bar"><button type="button" id="run-queue" class="primary">▶ Run schedule</button><input id="plan-name" placeholder="Name" aria-label="Schedule name" maxlength="100"><button type="button" id="save-plan">Save</button></div>
+      </div>
+    </form>
+    <div class="column">
+      <div class="panel" id="running-panel"><h2>Now running</h2><div id="running" class="body"></div></div>
+      <div class="panel"><h2>Compare <span id="compare-count"></span></h2><div class="body"><div id="comparison"></div>
+        <div class="bar"><label>Over time <select id="overlay"></select></label></div><div id="overlay-chart"></div></div></div>
+      <div class="panel">
+        <div class="bar"><h2>Runs</h2><button id="select-all">All</button><button id="select-none">None</button><span class="spacer"></span>
+          <select id="report-format" aria-label="File format"></select><button id="export-reports">Export</button><button id="delete-reports" class="danger">Delete</button></div>
+        <div class="body"><table id="reports" class="lines"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="drivers" class="page column" hidden>
+    <div class="panel bar">
+      <button id="scan" class="primary">Scan again</button>
+      <label><input id="only-problems" type="checkbox"> only what needs attention</label>
       <span id="driver-summary" class="muted"></span>
     </div>
-    <div id="findings"></div>
-    <div class="scroll card"><table id="driver-table"></table></div>
+    <div class="split-drivers">
+      <div class="panel"><h2>Findings</h2><div class="body" id="findings"></div></div>
+      <div class="panel"><h2>Devices</h2><div class="body"><table id="driver-table" class="lines"></table></div></div>
+    </div>
   </section>
 
-  <section id="alerts" hidden>
-    <div class="card">
-      <h2>Rules</h2>
-      <div class="scroll"><table id="rules"></table></div>
+  <section id="alerts" class="page column" hidden>
+    <div class="panel">
+      <div class="bar"><h2>Rules</h2><span class="spacer"></span><label><input id="notify" type="checkbox"> tell me with a desktop notification</label></div>
+      <div class="body"><table id="rules" class="lines"></table></div>
       <form id="rule-form" class="bar">
         <select name="sensor" aria-label="Sensor" required></select>
         <select name="op" aria-label="Condition"><option value="above">goes above</option><option value="below">drops below</option></select>
@@ -129,11 +166,16 @@
         <button>Add rule</button>
       </form>
     </div>
-    <div class="card"><h2>History</h2><div id="events"></div></div>
+    <div class="panel"><h2>History</h2><div id="events" class="body"></div></div>
   </section>
 
-  <section id="hardware" hidden><div id="hardware-list" class="tiles"></div></section>
+  <section id="hardware" class="page" hidden><div id="hardware-list"></div></section>
 </main>
+<footer id="status">
+  <span id="connection" role="status"></span><span id="status-poll"></span><span id="status-log"></span>
+  <span class="spacer"></span>
+  <span id="status-alerts"></span><span id="status-sensors"></span><span id="status-version"></span><span id="status-host"></span>
+</footer>
 <dialog id="token-dialog">
   <form method="dialog">
     <h2>Enter the access token</h2>

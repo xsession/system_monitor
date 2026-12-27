@@ -24,8 +24,14 @@ lhm_url = "http://127.0.0.1:8085/data.json"
 # Program to start when an alert is raised or cleared
 alert_command = "/home/me/bin/notify.sh"
 
-# Folder for logs, saved runs and alert rules
+# Folder for logs, saved runs, schedules, sensor names and alert rules
 data_dir = "/home/me/monitor-data"
+
+# Other PCs to show here; repeat for each one
+[[remotes]]
+name = "nas"
+url = "http://192.168.1.20:8642"
+token = "a-long-random-secret"
 ```
 
 A misspelled setting is reported when the program starts.
@@ -43,6 +49,7 @@ A misspelled setting is reported when the program starts.
 | `rapl` | Linux: CPU power and throttling |
 | `disk-io` | Linux: drive activity |
 | `drm` | Linux: AMD and Intel GPUs |
+| `errors` | Linux and Windows: [errors reported by the hardware](sensors.md#hardware-errors) |
 | `components` | Windows and macOS: temperatures from the system |
 
 ## Data folder

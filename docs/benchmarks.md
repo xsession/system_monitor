@@ -10,21 +10,40 @@ Every test checks its own results. A run therefore gives two answers: whether th
 | Test | What it does | Score |
 | --- | --- | --- |
 | CPU | Matrix arithmetic and hashing on every thread, compared bit by bit with a known answer | GFLOPS |
+| Linpack | Solves a large system of equations and checks how exact the answer is | GFLOPS |
 | Memory | Writes patterns to RAM, reads them back and inverts them | GB/s |
 | GPU | Shader arithmetic, checked against the CPU and against itself | GPU GFLOPS |
 | GPU memory | Writes patterns to graphics memory and verifies them | GPU GB/s |
-| CPU and GPU together | Both at once, for the power supply and cooling | Both |
+| Drive | Writes a temporary file past the system's cache, reads it back and compares every byte | MB/s and operations per second |
+| CPU + memory | Both at once | Both |
+| CPU + GPU | Both at once, for the power supply and cooling | Both |
+| Everything | CPU, memory, GPU and GPU memory at once | All |
+| Cache and memory speed | Time per access, and reading speed of one core, for each cache level and for RAM | ns and GB/s |
+| Monitoring, no load | Only records the sensors, for example at idle | None |
 
 Scores are only comparable with other System Monitor scores.
 
 A CPU error names the logical CPU that made it. The memory test covers the memory it can get, half of what is free by default. It cannot reach memory used by the system, so use a bootable tester for a complete check.
+
+The drive test needs room for its file (1 GiB by default) and leaves another 1 GiB free. It writes the file again and again while it runs, which uses up a little of an SSD's life, so do not leave it on for days.
+
+## Shape the load
+
+- **Load.** *Steady* gives the most heat. *Sweeping* climbs from light to full load every 30 seconds, and *switching* jumps between idle and full load once a second. Both cause voltage swings that find instabilities a steady load misses.
+- **Only on CPUs** limits the test to some logical CPUs.
+- **Core by core** loads one core at a time and moves on after the given seconds. One core alone reaches its highest clock, so this finds cores that fail only when boosting. The score is the average per core.
+- **All chosen at once** tests several GPUs together instead of one after another.
+
+## Schedules
+
+**Add to schedule** collects different runs in a list that is then done from top to bottom. Give the list a name to keep it. `system-monitor schedule <name>` runs it from the command line.
 
 ## Results
 
 | Result | Meaning |
 | --- | --- |
 | Passed | Every result was correct |
-| Errors found | The hardware made a mistake. Undo overclocks and undervolts, then check cooling, memory settings and the power supply |
+| Errors found | A result was wrong, or the hardware [reported an error](sensors.md#hardware-errors). Undo overclocks and undervolts, then check cooling, memory settings and the power supply |
 | Too hot | The temperature limit stopped the run |
 | Stopped | You stopped it |
 | Could not run | The message says why |
@@ -41,7 +60,7 @@ If no temperature can be read, the run goes on and the result says that heat was
 
 Enter several values to make one run for each combination. Threads `1, 6, 12` with SSE2 and AVX2 ticked makes six runs. A pause between runs lets the hardware cool down.
 
-Finished runs are saved. Tick the ones to compare: the chart shows their scores, and the table their peak temperatures, power and whether the hardware slowed itself down. **Export selected** saves the comparison in any of the [export formats](graphs.md#export-data).
+Finished runs are saved. Tick the ones to compare: the bars show their scores as a share of the best one, **Over time** lays their temperatures, power or clocks over each other, and the table shows the peaks and whether the hardware slowed itself down. **Export** saves the comparison in any of the [export formats](graphs.md#export-data). The web page has every run in detail with its charts.
 
 For fair comparisons, close other programs, use the same duration, and run each setting more than once.
 
@@ -56,4 +75,13 @@ system-monitor bench cpu --threads 1,6,12 --simd base,avx2
 
 # Compare two GPUs and save an Excel file
 system-monitor bench gpu --gpu 0,1 --output gpus.xlsx --format xlsx
+
+# Core by core, 10 seconds each
+system-monitor stress cpu --cycle-seconds 10 --seconds 600
+
+# Test a drive with a 4 GiB file
+system-monitor stress storage --folder /mnt/data --memory-mb 4096
+
+# Record the sensors while another program runs, and stop it when it gets too hot
+system-monitor watch -- ./my-benchmark --fast
 ```

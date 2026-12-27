@@ -100,7 +100,7 @@ pub fn run(config: &Config, control: &Control, available: u64) -> Result<()> {
     let bytes = config.memory_mb.map_or(available / 2, |m| m * mib);
     ensure!(available == 0 || bytes <= ceiling, "only {} MiB can be tested safely right now", ceiling / mib);
     let bytes = if bytes == 0 { 512 * mib } else { bytes };
-    let count = config.threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let count = config.thread_count();
     let words = (bytes / 8) as usize / count;
     let buffers: Vec<Vec<u64>> = (0..count)
         .map(|_| {

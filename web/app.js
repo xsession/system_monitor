@@ -80,8 +80,8 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-async function download(path, body) {
-  const r = await request(path, "POST", body);
+async function download(path, body, method = "POST") {
+  const r = await request(path, method, body);
   const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? "export";
   save(await r.blob(), name);
 }
@@ -123,7 +123,7 @@ const KINDS = {
   clock: "Clock", load: "Load", level: "Fill level", data: "Data", throughput: "Throughput", duration: "Time", count: "Count",
 };
 const CATEGORIES = { cpu: "CPU", gpu: "GPU", memory: "Memory", storage: "Storage", network: "Network", battery: "Battery", board: "Motherboard" };
-const FORMATS = { csv: "CSV", xlsx: "Excel (XLSX)", json: "JSON", jsonl: "JSON Lines", tsv: "TSV", md: "Markdown" };
+const FORMATS = { csv: "CSV", xlsx: "Excel (XLSX)", json: "JSON", jsonl: "JSON Lines", tsv: "TSV", md: "Markdown", html: "Web page (HTML)" };
 const OUTCOMES = {
   passed: ["good", "✓", "Passed"], errors: ["critical", "✕", "Errors found"], overheated: ["warning", "!", "Too hot"],
   cancelled: ["", "–", "Stopped"], unavailable: ["", "?", "Could not run"],
@@ -138,31 +138,63 @@ const title = (s) => `${s.device} · ${s.name}`;
 
 // ---------------------------------------------------------------- pages
 
-const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests & benchmarks", drivers: "Drivers", alerts: "Alerts", hardware: "Hardware" };
+const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", alerts: "Alerts", hardware: "Hardware" };
+const ICONS = {
+  overview: "M2 2h6v6H2zM10 2h6v3h-6zM10 7h6v9h-6zM2 10h6v6H2z",
+  sensors: "M7 10.5V3.5a2 2 0 0 1 4 0v7a3.5 3.5 0 1 1-4 0zM9 6v7",
+  graphs: "M2 2v14h14M4.5 12l3-4 3 2 4.5-6",
+  benchmarks: "M3.5 13.5a7 7 0 1 1 11 0M9 10l3.5-4M9 10.5v.01M5 16h8",
+  drivers: "M5 5h8v8H5zM7 5V2M11 5V2M7 16v-3M11 16v-3M5 7H2M5 11H2M16 7h-3M16 11h-3",
+  alerts: "M4 13V8a5 5 0 0 1 10 0v5l1.5 1.5h-13zM7.5 16.5h3",
+  hardware: "M2 3h14v9H2zM6 15.5h6M9 12v3.5",
+};
 let page = "overview";
 let snap = null;
+let holding = false;
 const sensor = (id) => snap?.sensors.find((s) => s.id === id);
+const local = (s) => !s.id.startsWith("remote/");
 
 function open(name) {
   page = name;
   store.set("page", name);
   for (const p of Object.keys(PAGES)) $(p).hidden = p !== name;
-  for (const b of $("tabs").children) {
+  for (const b of $("rail").children) {
     if (b.dataset.page === name) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   }
+  $("page-name").textContent = PAGES[name];
   tooltip.hide();
-  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), alerts: loadAlerts, hardware: loadHardware })[name]?.()?.catch(fail);
+  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
   render();
 }
 
 function render() {
   if (!snap) return;
   showBanner();
+  renderShell();
   if (page === "overview") renderOverview();
   if (page === "sensors") renderSensors();
   if (page === "graphs") renderGraphs().catch(() => {});
   if (page === "benchmarks") renderRunning();
+  renderFloating();
+}
+
+/** Toolbar and status bar. */
+function renderShell() {
+  const t = snap.test, shown = snap.sensors.filter((s) => s.value !== null).length;
+  $("test-pill").textContent = t ? (t.cooling_down ? "Cooling" : "Testing") : "Idle";
+  $("test-pill").classList.toggle("running", Boolean(t));
+  $("test-text").textContent = t ? `${t.position}/${t.total} ${Math.floor(t.elapsed)}/${t.config.seconds} s${t.errors ? ` · ${t.errors} errors` : ""}` : "";
+  $("stop-test").hidden = !t;
+  $("log").textContent = snap.logging ? "Stop logging" : "Start logging";
+  $("log").setAttribute("aria-pressed", String(Boolean(snap.logging)));
+  $("status-log").textContent = snap.logging ? `logging ${snap.logging.rows} rows to ${snap.logging.path}` : "";
+  $("status-poll").textContent = `${holding ? "held at" : "poll"} ${snap.ticks} · every ${snap.interval_ms} ms`;
+  const n = snap.alerts.length;
+  $("status-alerts").replaceChildren(el("i", { class: `dot ${n ? "critical" : "good"}` }), n ? `${n} alert${n === 1 ? "" : "s"}` : "no alerts");
+  $("status-sensors").textContent = `${shown} sensors`;
+  $("status-version").textContent = `v${snap.version}`;
+  $("status-host").textContent = `${location.host}`;
 }
 
 let bannerText = "";
@@ -176,25 +208,43 @@ function showBanner() {
   $("banner").replaceChildren(...lines.map((l) => el("div", {}, l)));
 }
 
+const announced = new Set();
+/** Desktop notifications for alerts that are new since the last look. */
+function announce(first) {
+  const now = new Map(snap.alerts.map((a) => [`${a.rule}|${a.sensor}`, a]));
+  for (const k of announced) if (!now.has(k)) announced.delete(k);
+  for (const [k, a] of now) {
+    if (announced.has(k)) continue;
+    announced.add(k);
+    if (!first && store.get("notify", false) && window.Notification?.permission === "granted") {
+      new Notification(a.rule, { body: `${a.label}: ${format(a.kind, a.value)}`, tag: k });
+    }
+  }
+}
+
 async function poll() {
   try {
     const next = await api("api/snapshot");
     const wasTesting = snap?.test;
-    snap = next;
-    $("connection").textContent = "";
+    if (!holding || Boolean(wasTesting) !== Boolean(next.test)) snap = next;
+    else snap = { ...snap, test: next.test, alerts: next.alerts, logging: next.logging };
+    announce(false);
+    $("connection").replaceChildren(el("i", { class: "dot good" }), "connected");
     if (wasTesting && !next.test) await loadReports();
     render();
   } catch {
-    $("connection").textContent = "Not connected. Trying again…";
+    $("connection").replaceChildren(el("i", { class: "dot critical" }), "not connected, trying again");
   }
-  setTimeout(poll, document.hidden ? 5000 : Math.max(500, snap?.interval_ms ?? 1000));
+  setTimeout(poll, document.hidden && !floating ? 5000 : Math.max(500, snap?.interval_ms ?? 1000));
 }
+
+const head = (...names) => el("thead", {}, el("tr", {}, ...names.map((h) => (h.startsWith(">") ? el("th", { class: "n" }, h.slice(1)) : el("th", {}, h)))));
 
 // ---------------------------------------------------------------- overview
 
 /** The figures worth a tile, given what this machine has. */
 function highlights() {
-  const live = snap.sensors.filter((s) => s.value !== null);
+  const live = snap.sensors.filter((s) => s.value !== null && local(s) && !s.hidden);
   const get = (id) => live.find((s) => s.id === id);
   const hottest = (list) => list.filter((s) => s.kind === "temperature").sort((a, b) => b.value - a.value)[0];
   const tiles = [];
@@ -220,15 +270,25 @@ function highlights() {
   return tiles;
 }
 
+
 const tileNodes = new Map();
 let sparks = { tick: 0 };
+const tooHot = (s) => s.kind === "temperature" && s.value >= (s.limit ?? 95) - 5;
+
+/** A small table of sensors: name, now and highest. */
+function mini(id, list, empty) {
+  $(id).replaceChildren(head("Sensor", ">Now", ">Highest"), el("tbody", {}, ...(list.length ? list.map((s) => el("tr", { class: "data" },
+    el("td", { class: "name", title: title(s) }, title(s)), el("td", { class: `n now${tooHot(s) ? " hot" : ""}` }, format(s.kind, s.value)),
+    el("td", { class: "n" }, format(s.kind, s.max)))) : [el("tr", {}, el("td", { colSpan: 3, class: "muted" }, empty))])));
+}
+
 function renderOverview() {
   const tiles = highlights();
   const used = tiles.map(({ label, s, detail }) => {
     let t = tileNodes.get(label);
     if (!t) {
       t = { value: el("div", { class: "value" }), detail: el("div", { class: "detail" }), spark: svg("svg", { "aria-hidden": "true" }) };
-      t.root = el("div", { class: "card tile" }, el("div", { class: "label" }, label), t.value, t.detail, t.spark);
+      t.root = el("div", { class: "tile" }, el("div", { class: "label", title: label }, label), t.value, t.detail, t.spark);
       tileNodes.set(label, t);
     }
     t.value.textContent = format(s.kind, s.value);
@@ -244,14 +304,31 @@ function renderOverview() {
     api("api/history", "POST", { ids, seconds: 120 }).then((h) => used.forEach((t, i) => sparkline(t.spark, h.series[ids[i]] ?? []))).catch(() => {});
   }
 
-  const threads = snap.sensors.filter((s) => /^cpu\/\d+\/load$/.test(s.id) && s.value !== null);
-  $("threads").replaceChildren(...threads.map((s, i) => el("div", {},
-    el("div", { class: "head" }, el("span", { class: "muted" }, `Thread ${i}`), el("span", {}, format("load", s.value))),
-    el("div", { class: "meter" }, el("i", { style: `width:${Math.min(100, s.value)}%` })))));
-  $("processes").replaceChildren(
-    el("thead", {}, el("tr", {}, el("th", {}, "Program"), el("th", { class: "n" }, "CPU"), el("th", { class: "n" }, "Memory"))),
-    el("tbody", {}, ...snap.processes.slice(0, 10).map((p) => el("tr", {}, el("td", { title: `Process ${p.pid}` }, p.name),
-      el("td", { class: "n" }, format("load", p.cpu)), el("td", { class: "n" }, format("data", p.memory))))));
+  const live = snap.sensors.filter((s) => s.value !== null && !s.hidden);
+  const own = live.filter(local);
+  const threads = own.filter((s) => /^cpu\/\d+\/load$/.test(s.id));
+  $("threads").replaceChildren(...threads.map((s) => {
+    const n = s.id.split("/")[1], clock = sensor(`cpu/${n}/clock`);
+    return el("div", {}, el("span", { class: "muted" }, n), el("div", { class: "meter" }, el("i", { class: s.value > 85 ? "high" : "", style: `width:${Math.min(100, s.value)}%` })),
+      el("span", {}, format("load", s.value)), el("span", { class: "muted" }, clock?.value ? String(Math.round(clock.value)) : ""));
+  }));
+  $("cpu-summary").textContent = threads.length ? `${threads.length} threads · ${format("load", sensor("cpu/load")?.value)}` : "";
+  $("processes").replaceChildren(head("Program", ">CPU", ">Memory"),
+    el("tbody", {}, ...snap.processes.slice(0, 20).map((p) => el("tr", { class: "data" }, el("td", { class: "name", title: `Process ${p.pid}` }, p.name),
+      el("td", { class: "n now" }, format("load", p.cpu)), el("td", { class: "n" }, format("data", p.memory))))));
+  mini("hot", live.filter((s) => s.kind === "temperature").sort((a, b) => b.value - a.value), "No temperature sensor can be read.");
+  const order = ["power", "fan", "voltage", "current"];
+  mini("supply", live.filter((s) => order.includes(s.kind)).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)), "No such sensor can be read.");
+  const get = (list, key) => list.find((s) => s.id.endsWith(key))?.value;
+  const cells = (list, keys) => keys.map(([key, kind]) => el("td", { class: "n" }, format(kind, get(list, key))));
+  const groups = (prefix) => [...new Set(own.filter((s) => s.id.startsWith(prefix)).map((s) => s.device))].map((d) => [d, own.filter((s) => s.device === d && s.id.startsWith(prefix))]);
+  const io = groups("io/").map(([d, l]) => el("tr", { class: "data" }, el("td", { class: "name", title: d }, d), ...cells(l, [["/busy", "load"], ["/read", "throughput"], ["/write", "throughput"]])));
+  const space = own.filter((s) => s.id.startsWith("disk") && s.kind === "level");
+  $("drives").replaceChildren(head("Drive", ">Busy", ">Read", ">Write"), el("tbody", {}, ...io),
+    el("tbody", {}, ...space.map((s) => el("tr", { class: "data" }, el("td", { class: "name", title: title(s) }, s.device),
+      el("td", { colSpan: 3 }, el("div", { class: "meter", title: `${format("level", s.value)} full` }, el("i", { class: s.value > 90 ? "high" : "", style: `width:${s.value}%` })))))));
+  $("networks").replaceChildren(head("Adapter", ">Down", ">Up"), el("tbody", {}, ...groups("net/").map(([d, l]) => [d, l, (get(l, "/down") ?? 0) + (get(l, "/up") ?? 0)])
+    .sort((a, b) => b[2] - a[2]).map(([d, l]) => el("tr", { class: "data" }, el("td", { class: "name", title: d }, d), ...cells(l, [["/down", "throughput"], ["/up", "throughput"]])))));
   $("notes").replaceChildren(...snap.notes.map((n) => el("p", { class: "note" }, n)));
 }
 
@@ -263,40 +340,108 @@ function setPlotted(ids) {
   store.set("plotted", ids);
   render();
 }
+const togglePlot = (id, on) => setPlotted(on ? [...plotted.filter((p) => p !== id), id] : plotted.filter((p) => p !== id));
+
+let tuning = { adjust: {}, custom: [] };
+let picked = null;
+let shut = new Set(store.get("shut", []));
+async function loadTuning() {
+  tuning = await api("api/tuning");
+  renderCustoms();
+  inspect(picked);
+}
+async function saveTuning(next) {
+  await api("api/tuning", "PUT", next);
+  await loadTuning();
+}
+
+function renderCustoms() {
+  $("customs").replaceChildren(...tuning.custom.map((c, i) => el("div", { class: "bar", style: "padding:1px 0" },
+    el("span", { style: "flex:1", title: c.sensors.join("\n") }, c.name, el("small", {}, `${c.op} of ${c.sensors.length} sensor${c.sensors.length === 1 ? "" : "s"}`)),
+    el("button", { type: "button", class: "x", "aria-label": `Delete ${c.name}`, onclick: act(() => saveTuning({ ...tuning, custom: tuning.custom.filter((_, j) => j !== i) })) }, "×"))));
+}
+
+/** The panel on the right: one sensor in detail, with the user's corrections. */
+function inspect(id) {
+  picked = id;
+  for (const [k, row] of sensorRows.rows) row.root.classList.toggle("selected", k === id);
+  const s = sensor(id);
+  if (!s) {
+    $("inspected").replaceChildren(el("p", { class: "muted" }, "Click a sensor to see its recent course and to rename, correct or hide it. Ticked sensors are plotted on the Graphs page."));
+    return;
+  }
+  const a = tuning.adjust[id] ?? {};
+  const field = (label, name, props) => el("label", { class: "field" }, el("span", {}, label), el("input", { name, ...props }));
+  const adjust = act(async (e) => {
+    const f = e.target.elements, n = (v) => (v === "" ? null : Number(v)), next = { ...tuning.adjust };
+    delete next[id];
+    const mine = { name: f.name.value.trim() || null, hidden: f.hide.checked, scale: n(f.scale.value), offset: n(f.offset.value) };
+    if (mine.name || mine.hidden || mine.scale !== null || mine.offset !== null) next[id] = mine;
+    await saveTuning({ ...tuning, adjust: next });
+  });
+  $("inspected").replaceChildren(
+    el("b", {}, s.name), el("small", {}, s.device), el("div", { id: "inspected-chart" }),
+    el("form", { onsubmit: adjust },
+      field("Shown name", "name", { value: a.name ?? "", placeholder: s.name, maxlength: "200" }),
+      field("Multiply by", "scale", { type: "number", step: "any", value: a.scale ?? "", placeholder: "1" }),
+      field("Then add", "offset", { type: "number", step: "any", value: a.offset ?? "", placeholder: "0" }),
+      el("label", { class: "field" }, el("span", {}, "Hide"), el("input", { name: "hide", type: "checkbox", checked: Boolean(a.hidden) })),
+      el("div", { class: "bar", style: "padding:4px 0" }, el("button", {}, "Apply"))),
+    el("small", { style: "overflow-wrap:anywhere" }, `id ${s.id}`));
+  drawInspected();
+}
+
+let inspectedTick = 0;
+async function drawInspected() {
+  const s = sensor(picked), host = $("inspected-chart");
+  if (!s || !host || host.firstChild?.isBusy?.()) return;
+  inspectedTick = snap.ticks;
+  const h = await api("api/history", "POST", { ids: [s.id], seconds: 300 });
+  if (!host.isConnected) return;
+  lineChart(host, { times: h.times, series: [{ name: s.name, color: css("--s1"), values: h.series[s.id] ?? [] }], format: (v) => format(s.kind, v),
+    limit: s.limit === null ? null : { name: "Limit", value: s.limit }, binary: ["data", "throughput"].includes(s.kind), label: `${s.name}, last 5 minutes`, height: 130 });
+}
 
 let sensorRows = { key: "", rows: new Map() };
 function renderSensors() {
   const words = $("filter").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const category = $("category").value;
-  const list = snap.sensors.filter((s) => (!category || s.category === category) && words.every((w) => `${title(s)} ${KINDS[s.kind]}`.toLowerCase().includes(w)));
-  const key = list.map((s) => s.id).join("\n");
+  const category = $("category").value, all = $("show-hidden").checked;
+  const list = snap.sensors.filter((s) => (all || !s.hidden) && (!category || s.category === category) && words.every((w) => `${title(s)} ${KINDS[s.kind]}`.toLowerCase().includes(w)));
+  const key = list.map((s) => `${s.id}|${s.name}|${s.hidden}`).join("\n") + [...shut].join("\n");
   if (key !== sensorRows.key) {
     // Rebuild only when the set changes, so ticking and scrolling stay undisturbed.
     sensorRows = { key, rows: new Map() };
     const body = el("tbody");
     for (const device of new Set(list.map((s) => s.device))) {
-      body.append(el("tr", { class: "group" }, el("td", { colSpan: 6 }, device)));
+      const closed = shut.has(device) && !words.length;
+      const toggle = () => { shut.has(device) ? shut.delete(device) : shut.add(device); store.set("shut", [...shut]); renderSensors(); };
+      body.append(el("tr", { class: `group${closed ? " shut" : ""}`, onclick: toggle }, el("td", { colSpan: 6 }, device)));
+      if (closed) continue;
       for (const s of list.filter((s) => s.device === device)) {
-        const cells = Array.from({ length: 5 }, () => el("td", { class: "n" }));
-        const box = el("input", { type: "checkbox", onchange: () => setPlotted(box.checked ? [...plotted, s.id] : plotted.filter((p) => p !== s.id)) });
-        body.append(el("tr", { class: "data" }, el("td", { title: s.id }, el("label", {}, box, s.name)), ...cells));
-        sensorRows.rows.set(s.id, { cells, box });
+        const cells = Array.from({ length: 5 }, (_, i) => el("td", { class: i ? "n" : "n now" }));
+        const box = el("input", { type: "checkbox", "aria-label": `Plot ${title(s)}`, onclick: (e) => e.stopPropagation(), onchange: () => togglePlot(s.id, box.checked) });
+        const name = el("button", { class: "x", style: "color:inherit;padding:0 2px", onclick: () => inspect(s.id) }, s.name);
+        const root = el("tr", { class: `data${s.hidden ? " is-hidden" : ""}`, title: s.id, onclick: () => inspect(s.id) }, el("td", {}, box, " ", name), ...cells);
+        root.classList.toggle("selected", s.id === picked);
+        body.append(root);
+        sensorRows.rows.set(s.id, { cells, box, root });
       }
     }
-    const head = ["Sensor", "Now", "Lowest", "Highest", "Average", "Limit"];
-    $("sensor-table").replaceChildren(el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i ? "n" : "" }, h)))), body);
+    $("sensor-table").replaceChildren(head("Sensor", ">Now", ">Lowest", ">Highest", ">Average", ">Limit"), body);
   }
   for (const s of list) {
     const row = sensorRows.rows.get(s.id);
+    if (!row) continue;
     [s.value, s.min, s.max, s.avg, s.limit].forEach((v, i) => { row.cells[i].textContent = format(s.kind, v); });
+    row.cells[0].classList.toggle("hot", s.value !== null && tooHot(s));
     row.box.checked = plotted.includes(s.id);
   }
-  $("log").textContent = snap.logging ? "Stop logging" : "Start logging";
-  $("log-status").textContent = snap.logging ? `${snap.logging.rows} rows in ${snap.logging.path}` : "";
+  $("sensor-count").textContent = `${list.length} of ${snap.sensors.length}`;
+  if (!$("inspected").children.length) inspect(picked);
+  if (picked && snap.ticks >= inspectedTick + 2) drawInspected().catch(() => {});
 }
 
 // ---------------------------------------------------------------- graphs
-
 /** Colours stay with a sensor for as long as it is plotted. */
 const colours = new Map();
 function colour(id, group) {
@@ -308,56 +453,71 @@ function colour(id, group) {
   return css(`--s${colours.get(id)}`);
 }
 
+
 let graphKey = "";
 const graphs = new Map();
 async function renderGraphs() {
   const chosen = plotted.map(sensor).filter(Boolean);
-  const all = snap.sensors.map((s) => s.id).join("\n") + "|" + plotted.join("\n");
-  if (all !== graphKey) {
-    graphKey = all;
-    const groups = Object.entries(CATEGORIES).map(([c, name]) => el("optgroup", { label: name },
-      ...snap.sensors.filter((s) => s.category === c && !plotted.includes(s.id)).map((s) => el("option", { value: s.id }, title(s)))));
-    $("add-sensor").replaceChildren(el("option", { value: "" }, "Add a sensor…"), ...groups.filter((g) => g.children.length));
-    $("chips").replaceChildren(...chosen.map((s) => el("span", { class: "chip" }, title(s),
-      el("button", { "aria-label": `Remove ${title(s)}`, onclick: () => setPlotted(plotted.filter((p) => p !== s.id)) }, "×"))));
-  }
+  const lanes = $("lanes").checked;
+  const all = snap.sensors.map((s) => `${s.id}|${s.name}`).join("\n") + "|" + plotted.join("\n") + document.documentElement.dataset.theme;
   // One axis per chart: every kind of quantity gets its own, eight lines at most.
   const charts = [];
   for (const kind of Object.keys(KINDS)) {
-    const own = chosen.filter((s) => s.kind === kind);
-    for (let i = 0; i < own.length; i += 8) charts.push({ key: kind + i, kind, sensors: own.slice(i, i + 8) });
+    const own = chosen.filter((s) => s.kind === kind), size = lanes ? 1 : 8;
+    for (let i = 0; i < own.length; i += size) charts.push({ key: `${kind}${i}/${size}`, kind, sensors: own.slice(i, i + size) });
   }
+  for (const c of charts) for (const s of c.sensors) colour(s.id, c.sensors.map((x) => x.id));
+  if (all !== graphKey) {
+    graphKey = all;
+    const groups = Object.entries(CATEGORIES).map(([c, name]) => el("optgroup", { label: name },
+      ...snap.sensors.filter((s) => s.category === c && !s.hidden && !plotted.includes(s.id)).map((s) => el("option", { value: s.id }, title(s)))));
+    $("add-sensor").replaceChildren(el("option", { value: "" }, "Add a sensor…"), ...groups.filter((g) => g.children.length));
+    $("channel-list").replaceChildren(...chosen.map((s) => el("label", { title: title(s) },
+      el("input", { type: "checkbox", checked: true, onchange: () => togglePlot(s.id, false) }),
+      el("i", { class: "key", style: `background:var(--s${colours.get(s.id)});margin:0` }), el("span", {}, title(s)), el("b", { "data-id": s.id }))));
+  }
+  for (const b of $("channel-list").querySelectorAll("b")) { const s = sensor(b.dataset.id); b.textContent = format(s?.kind, s?.value); }
   if (!charts.length) {
     graphs.clear();
-    $("charts").replaceChildren(el("p", { class: "empty" }, "Pick a sensor above, or tick some on the Sensors page."));
+    $("charts").replaceChildren(el("p", { class: "empty" }, "Add a sensor on the left, or tick some on the Sensors page."));
+    $("channel-stats").replaceChildren();
     return;
   }
+  if (holding && graphs.size === charts.length && [...graphs.keys()].every((k) => charts.some((c) => c.key === k)) && graphs.heldRange === $("range").value) return;
+  graphs.heldRange = $("range").value;
   const data = await api("api/history", "POST", { ids: chosen.map((s) => s.id), seconds: Number($("range").value) });
   if (page !== "graphs") return;
   for (const [k, g] of graphs) if (!charts.some((c) => c.key === k)) { g.root.remove(); graphs.delete(k); }
   if (!graphs.size) $("charts").replaceChildren();
+  const height = Math.max(lanes ? 90 : 150, Math.floor(($("graphs").clientHeight - 130 - 24 * chosen.length) / charts.length) - 60);
   for (const c of charts) {
     let g = graphs.get(c.key);
     if (!g) {
-      g = { host: el("div"), legend: el("div", { class: "legend" }) };
-      const button = (type) => el("button", { class: "quiet", onclick: act(() => saveChart(g, type)) }, "Save " + type.toUpperCase());
-      g.root = el("div", { class: "card" }, el("div", { class: "chart-head" }, el("h2", {}, KINDS[c.kind]), button("png"), button("svg")), g.host, g.legend);
+      g = { host: el("div", { class: "plot" }), legend: el("div", { class: "legend" }) };
+      const button = (type) => el("button", { onclick: act(() => saveChart(g, type)) }, type.toUpperCase());
+      g.root = el("div", { class: "panel" }, el("div", { class: "chart-head" }, el("h2", {}, KINDS[c.kind]), button("png"), button("svg")), g.host, g.legend);
       graphs.set(c.key, g);
       $("charts").append(g.root);
     }
     if (g.chart?.isBusy()) continue; // Hold still while someone reads the values.
-    const ids = c.sensors.map((s) => s.id);
-    g.series = c.sensors.map((s) => ({ name: title(s), color: colour(s.id, ids), values: data.series[s.id] ?? [] }));
+    g.series = c.sensors.map((s) => ({ name: title(s), color: css(`--s${colours.get(s.id)}`), values: data.series[s.id] ?? [] }));
     g.title = c.sensors.length === 1 ? title(c.sensors[0]) : KINDS[c.kind];
     g.root.querySelector("h2").textContent = g.title;
     const limits = new Set(c.sensors.map((s) => s.limit));
     const limit = limits.size === 1 && c.sensors[0].limit !== null ? { name: "Limit", value: c.sensors[0].limit } : null;
     g.chart = lineChart(g.host, {
-      times: data.times, series: g.series, limit, label: `${g.title} over time`, format: (v) => format(c.kind, v),
+      times: data.times, series: g.series, limit, label: `${g.title} over time`, format: (v) => format(c.kind, v), height: Math.min(height, 420),
       zero: ["load", "level", "throughput", "fan", "power", "count"].includes(c.kind), binary: ["data", "throughput"].includes(c.kind),
     });
     g.legend.replaceChildren(...(g.series.length > 1 ? g.series.map((s) => el("span", {}, el("i", { class: "key", style: `background:${s.color}` }), s.name)) : []));
+    g.legend.hidden = g.series.length < 2;
   }
+  $("channel-stats").replaceChildren(head("In the window shown", ">Smallest", ">Largest", ">Swing", ">Mean", ">Points"), el("tbody", {}, ...chosen.map((s) => {
+    const v = (data.series[s.id] ?? []).filter((x) => x !== null), f = (x) => format(s.kind, x);
+    const [low, high] = [Math.min(...v), Math.max(...v)];
+    return el("tr", { class: "data" }, el("td", {}, el("i", { class: "key", style: `background:var(--s${colours.get(s.id)})` }), title(s)),
+      ...(v.length ? [f(low), f(high), f(high - low), f(v.reduce((a, b) => a + b, 0) / v.length), String(v.length)] : ["–", "–", "–", "–", "0"]).map((t) => el("td", { class: "n" }, t)));
+  })));
 }
 
 async function saveChart(g, type) {
@@ -372,18 +532,37 @@ async function saveChart(g, type) {
 let abilities = null;
 let reports = [];
 let selected = new Set(store.get("reports", []));
+let plans = [];
+let queue = store.get("queue", []);
 const form = $("test-form");
+const ABOUT = {
+  cpu: "Matrix arithmetic and hashing that fits the caches. The hottest load for most processors.",
+  linpack: "Solves large systems of equations and checks the answer. Loads the processor and its memory controller.",
+  memory: "Moving inversions over six patterns. Finds unstable or failing memory modules.",
+  gpu: "Shader arithmetic, checked against the processor and against itself.",
+  vram: "Writes patterns to the graphics memory and checks them.",
+  storage: "Writes a temporary file past the system's cache, reads it back, compares every byte, and removes it.",
+  "cpu-ram": "The processor and memory tests together.",
+  power: "Processor and GPU at full load: the hardest test for the power supply and the cooling.",
+  combined: "Processor, memory, GPU and graphics memory together.",
+  latency: "How long one access takes and how fast one core reads, for each cache level and for RAM.",
+  monitor: "Records the sensors without any load, for example to learn the idle temperatures.",
+};
 
 async function loadBenchmarks() {
   loadReports().catch(fail);
   if (!abilities) {
     abilities = await api("api/tests");
     const values = { SSE2: "base", NEON: "base", AVX2: "avx2", "AVX-512": "avx512" };
-    $("simd").append(...abilities.simd.map((n, i) => el("label", {}, el("input", { type: "checkbox", value: values[n], checked: i === abilities.simd.length - 1 }), n)));
-    $("gpus").append(...abilities.gpus.map((g) => el("label", {}, el("input", { type: "checkbox", value: String(g.index), checked: g.index === 0 }), g.name)));
-    if (!abilities.gpus.length) $("gpus").append(el("small", {}, "No GPU that can be tested was found."));
+    const add = (id, list, empty) => $(id).querySelector("div").append(...(list.length ? list.map(([value, name, checked]) =>
+      el("label", {}, el("input", { type: "checkbox", value, checked }), name)) : [el("small", {}, empty)]));
+    add("simd", abilities.simd.map((n, i) => [values[n], n, i === abilities.simd.length - 1]), "");
+    add("gpus", abilities.gpus.map((g) => [String(g.index), g.name, g.index === 0]), "No GPU that can be tested was found.");
+    add("folders", abilities.drives.map((d, i) => [d.folder, `${d.folder} (${format("data", d.free)} free)`, i === 0]), "No drive with a writable folder was found.");
   }
   updatePlan();
+  plans = await api("api/schedules");
+  renderQueue();
 }
 
 const numbers = (text) => [...new Set(text.split(/[\s,]+/).filter(Boolean).map(Number))];
@@ -392,20 +571,37 @@ const numbers = (text) => [...new Set(text.split(/[\s,]+/).filter(Boolean).map(N
 function plannedRuns() {
   const f = form.elements, test = f.test.value;
   const applies = (name) => form.querySelector(name).closest("[data-for]").dataset.for.split(" ").includes(test);
-  const pick = (values) => (values.length ? values : [null]);
-  const ticked = (id) => [...$(id).querySelectorAll("input:checked")].map((i) => i.value);
-  const threads = applies("[name=threads]") ? pick(numbers(f.threads.value)) : [null];
-  const simd = applies("#simd") ? ticked("simd") : ["auto"];
-  const memory = applies("[name=memory]") ? pick(numbers(f.memory.value)) : [null];
-  const gpus = applies("#gpus") ? ticked("gpus").map(Number) : [0];
+  const several = (name) => { const v = applies(`[name=${name}]`) ? numbers(f[name].value) : []; return v.length ? v : [null]; };
+  const ticked = (id, none) => (applies(`#${id}`) ? [...$(id).querySelectorAll("input:checked")].map((i) => i.value) : [none]);
+  let gpus = ticked("gpus", null).map((g) => (g === null ? [] : [Number(g)]));
+  if (applies("#gpus") && f.together.checked && gpus.length) gpus = [gpus.flat()];
+  const cores = applies("[name=cores]") ? numbers(f.cores.value) : [];
+  const cycle = applies("[name=cycle]") && f.cycle.value ? Number(f.cycle.value) : null;
   const runs = [];
-  for (const t of threads) for (const s of simd) for (const m of memory) for (const g of gpus) {
-    runs.push({
-      test, seconds: Number(f.seconds.value), threads: t, simd: s, memory_mb: m, gpu: g,
-      cpu_limit: Number(f.cpu_limit.value), gpu_limit: Number(f.gpu_limit.value), stop_on_error: !f.keep_going.checked,
-    });
-  }
+  for (const t of several("threads")) for (const s of ticked("simd", "auto")) for (const l of ticked("load", "steady"))
+    for (const m of several("memory")) for (const v of several("vram")) for (const g of gpus) for (const d of ticked("folders", null)) {
+      runs.push({
+        test, seconds: Number(f.seconds.value), threads: t, simd: s, load: l, memory_mb: m, vram_mb: v, gpus: g, folder: d, cores, cycle_seconds: cycle,
+        cpu_limit: Number(f.cpu_limit.value), gpu_limit: Number(f.gpu_limit.value), stop_on_error: !f.keep_going.checked,
+      });
+    }
   return runs;
+}
+
+const TESTS = Object.fromEntries([...form.elements.test.options].map((o) => [o.value, o.textContent]));
+/** What sets a planned run apart, in a few words. */
+function describe(r) {
+  const parts = [TESTS[r.test]];
+  if (r.cycle_seconds) parts.push(`core by core ${r.cycle_seconds} s`);
+  if (r.threads) parts.push(`${r.threads} threads`);
+  if (r.cores?.length) parts.push(`CPU ${r.cores.join("+")}`);
+  if (r.simd && r.simd !== "auto") parts.push(r.simd);
+  if (r.load && r.load !== "steady") parts.push(r.load);
+  if (r.memory_mb) parts.push(`${r.memory_mb} MiB`);
+  if (r.vram_mb) parts.push(`${r.vram_mb} MiB on the GPU`);
+  if (r.gpus?.length) parts.push(`GPU ${r.gpus.join("+")}`);
+  if (r.folder) parts.push(r.folder);
+  return parts.join(", ");
 }
 
 function updatePlan() {
@@ -414,34 +610,59 @@ function updatePlan() {
     e.hidden = !e.dataset.for.split(" ").includes(test);
     for (const i of e.querySelectorAll("input")) i.disabled = e.hidden;
   }
+  $("memory-name").textContent = test === "storage" ? "File size, MiB" : "Memory, MiB";
+  $("about-test").textContent = ABOUT[test];
   const n = plannedRuns().length, f = form.elements;
   const seconds = n * Number(f.seconds.value) + Math.max(0, n - 1) * Number(f.pause.value);
   $("plan").textContent = n ? `${n} run${n === 1 ? "" : "s"}, about ${format("duration", seconds)}.` : "Choose at least one option in every group.";
-  form.querySelector(".primary").disabled = !n || Boolean(snap?.test);
+  updateButtons();
+}
+
+function updateButtons() {
+  const n = abilities ? plannedRuns().length : 0;
+  form.querySelector("button.primary").disabled = !n || n > 50 || Boolean(snap?.test);
+  $("enqueue").disabled = !n;
+  $("run-queue").disabled = !queue.length || Boolean(snap?.test);
+  $("save-plan").disabled = !queue.length;
+}
+
+function setQueue(next) {
+  queue = next;
+  store.set("queue", queue);
+  renderQueue();
+}
+
+function renderQueue() {
+  const chosen = $("saved-plans").value;
+  $("saved-plans").replaceChildren(el("option", { value: "" }, plans.length ? "Open a saved one…" : "None saved yet"), ...plans.map((p) => el("option", { value: p.name }, p.name)));
+  $("saved-plans").value = plans.some((p) => p.name === chosen) ? chosen : "";
+  $("delete-plan").disabled = !$("saved-plans").value;
+  const move = (i, by) => { const next = [...queue]; next.splice(i + by, 0, ...next.splice(i, 1)); setQueue(next); };
+  $("queue").replaceChildren(...queue.map((r, i) => el("li", {}, el("div", {}, el("span", {}, `${describe(r)}, ${format("duration", r.seconds)}`),
+    el("button", { type: "button", class: "x", "aria-label": "Earlier", disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
+    el("button", { type: "button", class: "x", "aria-label": "Remove", onclick: () => setQueue(queue.filter((_, j) => j !== i)) }, "×")))));
+  if (!queue.length) $("queue").replaceChildren(el("p", { class: "muted", style: "margin-left:-20px" }, "Empty. Add runs above to do different tests one after another."));
+  updateButtons();
+}
+
+async function startRuns(runs) {
+  await api("api/tests/start", "POST", { runs, pause: Number(form.elements.pause.value) });
+  snap = await api("api/snapshot");
+  render();
 }
 
 function renderRunning() {
   const t = snap.test;
-  form.querySelector(".primary").disabled = Boolean(t) || !abilities || !plannedRuns().length;
-  if (!t) {
-    if ($("running").dataset.state !== "idle") $("running").replaceChildren(el("p", { class: "muted" }, "Nothing is running."));
-    $("running").dataset.state = "idle";
-    return;
-  }
-  $("running").dataset.state = "busy";
-  const hot = (c) => snap.sensors.filter((s) => s.category === c && s.kind === "temperature" && s.value !== null).sort((a, b) => b.value - a.value)[0];
-  const rows = [["Run", `${t.position} of ${t.total}`], ["Wrong results", String(t.errors)]];
-  for (const [c, name] of [["cpu", "Hottest CPU sensor"], ["gpu", "Hottest GPU sensor"]]) if (hot(c)) rows.push([name, format("temperature", hot(c).value)]);
-  const share = Math.min(100, (t.elapsed / t.config.seconds) * 100);
-  let stop = $("running").querySelector("button");
-  stop ??= el("button", { class: "danger", onclick: act(() => api("api/tests/stop", "POST")) }, "Stop");
-  $("running").replaceChildren(
-    el("div", {}, t.name),
-    el("div", { class: "big" }, t.cooling_down ? "Cooling down" : t.scores.map((s) => `${score(s.value)} ${s.unit}`).join(" · ") || "Preparing"),
-    el("p", { class: "muted" }, `${Math.floor(t.elapsed)} of ${t.config.seconds} s`),
-    el("div", { class: "meter" }, el("i", { style: `width:${share}%` })),
-    el("dl", { style: "margin:14px 0" }, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])),
-    stop);
+  updateButtons();
+  $("running-panel").hidden = !t;
+  if (!t) return;
+  const hot = (c) => snap.sensors.filter((s) => s.category === c && s.kind === "temperature" && s.value !== null && local(s)).sort((a, b) => b.value - a.value)[0];
+  const figures = [["Run", `${t.position} of ${t.total}`], ["Time", `${Math.floor(t.elapsed)} / ${t.config.seconds} s`],
+    ...(t.cooling_down ? [["State", "Cooling down"]] : t.scores.map((s) => [s.unit, score(s.value)])), ["Wrong results", String(t.errors)]];
+  for (const [c, name] of [["cpu", "Hottest CPU"], ["gpu", "Hottest GPU"]]) if (hot(c)) figures.push([name, format("temperature", hot(c).value)]);
+  $("running").replaceChildren(el("div", {}, t.name),
+    el("div", { class: "run-now" }, ...figures.map(([k, v]) => el("div", { class: "muted" }, el("b", { style: "color:var(--ink)" }, v), k))),
+    el("div", { class: "meter" }, el("i", { style: `width:${Math.min(100, (t.elapsed / t.config.seconds) * 100)}%` })));
 }
 
 async function loadReports() {
@@ -454,54 +675,93 @@ async function loadReports() {
   renderReports();
 }
 
-function peak(r, category, kind) {
-  const values = r.sensors.filter((s) => s.category === category && s.kind === kind).map((s) => s.max);
-  return values.length ? Math.max(...values) : null;
+function peakSensor(r, category, kind) {
+  return r.sensors.filter((s) => s.category === category && s.kind === kind).sort((a, b) => b.max - a.max)[0] ?? null;
 }
+const peak = (r, category, kind) => peakSensor(r, category, kind)?.max ?? null;
+const lowerIsBetter = (unit) => unit.startsWith("ns");
 
 function renderReports() {
   store.set("reports", [...selected]);
   const chosen = reports.filter((r) => selected.has(r.id));
   for (const id of ["export-reports", "delete-reports"]) $(id).disabled = !chosen.length;
+  $("compare-count").textContent = chosen.length ? `${chosen.length} chosen` : "";
   // Scores with different units cannot share an axis.
-  const units = [...new Set(chosen.flatMap((r) => r.scores.map((s) => s.unit)))];
+  // A score of 0 means that the run ended before it measured anything.
+  const measured = (r) => r.scores.filter((s) => s.value > 0);
+  const units = [...new Set(chosen.flatMap((r) => measured(r).map((s) => s.unit)))];
+  const draw = [];
   $("comparison").replaceChildren();
   for (const unit of units) {
-    const rows = chosen.filter((r) => r.scores.some((s) => s.unit === unit)).map((r) => ({ r, value: r.scores.find((s) => s.unit === unit).value }));
-    const best = Math.max(...rows.map((x) => x.value));
+    const rows = chosen.filter((r) => measured(r).some((s) => s.unit === unit)).map((r) => ({ r, value: r.scores.find((s) => s.unit === unit).value }));
+    const low = lowerIsBetter(unit), best = (low ? Math.min : Math.max)(...rows.map((x) => x.value));
+    const share = (v) => `${((v / best) * 100).toFixed(0)}%`;
     const host = el("div");
-    $("comparison").append(el("div", { class: "run-bars" }, el("h2", {}, `Score in ${unit} (higher is better)`), host));
-    barChart(host, {
-      label: `Scores in ${unit}`, format: score,
+    $("comparison").append(el("div", { class: "run-bars" }, el("h3", {}, `${unit} · ${low ? "lower" : "higher"} is better`), host));
+    draw.push(() => barChart(host, {
+      label: `Scores in ${unit}`, format: (v) => (rows.length > 1 ? `${score(v)}  ${share(v)}` : score(v)),
       rows: rows.map(({ r, value }) => ({
         name: r.name, value,
         detail: [
-          { value: `${score(value)} ${unit}`, name: "score" },
-          { value: `${((value / best) * 100).toFixed(0)}%`, name: "of the best" },
+          { value: `${score(value)} ${unit}`, name: "score" }, { value: share(value), name: "of the best" },
           { value: format("temperature", peak(r, "cpu", "temperature")), name: "CPU peak" },
           { value: format("temperature", peak(r, "gpu", "temperature")), name: "GPU peak" },
           { value: new Date(r.started).toLocaleString(), name: "" },
         ],
       })),
-    });
+    }));
   }
-  const head = ["Run", "Started", "Result", "Score", "CPU peak", "GPU peak", "Power peak", "Slowed down"];
-  $("reports").replaceChildren(
-    el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", { class: i > 2 && i < 7 ? "n" : "" }, h)))),
+  // The charts measure their width, which is final only once every one has its place.
+  for (const chart of draw) chart();
+  $("reports").replaceChildren(head("Run", "Started", "Result", ">Score", ">CPU peak", ">GPU peak", ">Power peak", "Slowed down"),
     el("tbody", {}, ...reports.map((r) => {
       const box = el("input", { type: "checkbox", checked: selected.has(r.id), onchange: () => { box.checked ? selected.add(r.id) : selected.delete(r.id); renderReports(); } });
       const watts = [peak(r, "cpu", "power"), peak(r, "gpu", "power")].filter((w) => w !== null);
+      const plain = r.outcome === "passed" && r.message === "Every result was correct.";
       return el("tr", { class: "data" },
         el("td", {}, el("label", {}, box, r.name)),
-        el("td", {}, new Date(r.started).toLocaleString()),
-        el("td", {}, badge(OUTCOMES[r.outcome]), el("small", {}, r.message)),
+        el("td", { class: "mono", style: "white-space:nowrap" }, new Date(r.started).toLocaleString()),
+        el("td", { title: r.message }, badge(OUTCOMES[r.outcome]), plain ? null : el("small", {}, r.message)),
         el("td", { class: "n" }, ...r.scores.map((s) => el("div", {}, `${score(s.value)} ${s.unit}`))),
         el("td", { class: "n" }, format("temperature", peak(r, "cpu", "temperature"))),
         el("td", { class: "n" }, format("temperature", peak(r, "gpu", "temperature"))),
         el("td", { class: "n" }, watts.length ? format("power", Math.max(...watts)) : "–"),
-        el("td", {}, r.throttling.join("; ") || "No"));
+        el("td", {}, r.throttling.map((t) => t.split(" · ").at(-1)).join("; ") || "no"));
     })));
   if (!reports.length) $("comparison").replaceChildren(el("p", { class: "empty" }, "Finished runs appear here, ready to compare."));
+  renderOverlay().catch(fail);
+}
+
+const OVERLAYS = {
+  "cpu temperature": "CPU temperature", "cpu power": "CPU power", "cpu clock": "CPU clock",
+  "gpu temperature": "GPU temperature", "gpu power": "GPU power", "gpu clock": "GPU clock",
+};
+const timelines = new Map();
+/** The same sensor of several runs, laid over each other from their starts. */
+async function renderOverlay() {
+  const [category, kind] = $("overlay").value.split(" ");
+  const chosen = reports.filter((r) => selected.has(r.id) && peakSensor(r, category, kind)).slice(0, 8);
+  for (const r of chosen) if (!timelines.has(r.id)) timelines.set(r.id, await api(`api/reports/${encodeURIComponent(r.id)}`));
+  const full = chosen.map((r) => timelines.get(r.id)).filter((r) => r.times?.length > 1);
+  const host = $("overlay-chart");
+  if (!full.length) return host.replaceChildren(el("p", { class: "empty" }, "None of the chosen runs recorded this."));
+  const end = Math.max(...full.map((r) => r.times.at(-1)));
+  const step = Math.max(1, end / 400);
+  const grid = Array.from({ length: Math.floor(end / step) + 1 }, (_, i) => i * step);
+  const series = full.map((r, n) => {
+    const samples = peakSensor(r, category, kind).samples;
+    const gap = Math.max(step, 1.6 * r.times.at(-1) / (r.times.length - 1));
+    let i = 0;
+    const values = grid.map((t) => {
+      while (i + 1 < r.times.length && Math.abs(r.times[i + 1] - t) <= Math.abs(r.times[i] - t)) i++;
+      return Math.abs(r.times[i] - t) <= gap ? samples[i] ?? null : null;
+    });
+    return { name: r.name, color: css(`--s${n + 1}`), values };
+  });
+  const plot = el("div", { class: "plot" });
+  host.replaceChildren(plot, el("div", { class: "legend" }, ...series.map((s) => el("span", {}, el("i", { class: "key", style: `background:${s.color}` }), s.name))));
+  lineChart(plot, { times: grid.map((t) => t * 1000), series, format: (v) => format(kind, v), zero: kind === "power", label: `${OVERLAYS[$("overlay").value]} of the chosen runs`, height: 190,
+    time: (t) => `${Math.round(t / 1000)} s` });
 }
 
 // ---------------------------------------------------------------- drivers
@@ -535,7 +795,7 @@ function renderDrivers() {
   const count = [...devices, ...findings].filter(bad).length;
   $("driver-summary").textContent = `${system} · ${devices.length} devices · ${count ? `${count} need${count === 1 ? "s" : ""} attention` : "no problems found"}`;
   $("findings").replaceChildren(
-    ...findings.filter((f) => !only || bad(f)).map((f) => el("div", { class: `card finding ${DRIVER[f.status][0]}` },
+    ...findings.filter((f) => !only || bad(f)).map((f) => el("div", { class: `finding ${DRIVER[f.status][0]}` },
       badge([...DRIVER[f.status].slice(0, 2), f.title]), el("p", {}, f.detail), ...fixList(f.fixes))),
     ...notes.map((n) => el("p", { class: "note" }, n)));
   const list = devices.filter((d) => !only || bad(d));
@@ -556,7 +816,7 @@ async function loadAlerts() {
   const a = await api("api/alerts");
   rules = a.rules;
   const choice = form2.elements.sensor.value;
-  form2.elements.sensor.replaceChildren(el("option", { value: "" }, "Sensor…"), ...(snap?.sensors ?? []).map((s) => el("option", { value: s.id }, title(s))));
+  form2.elements.sensor.replaceChildren(el("option", { value: "" }, "Sensor…"), ...(snap?.sensors ?? []).filter((s) => !s.hidden).map((s) => el("option", { value: s.id }, title(s))));
   form2.elements.sensor.value = choice;
   const what = (r) => sensor(r.sensor) ? title(sensor(r.sensor))
     : r.sensor === "*" ? `Any ${CATEGORIES[r.category] ?? ""} ${(KINDS[r.kind] ?? "sensor").toLowerCase()}` : r.sensor;
@@ -567,12 +827,12 @@ async function loadAlerts() {
       el("td", {}, el("input", { type: "checkbox", checked: r.enabled, "aria-label": `Use ${r.name}`, onchange: act((e) => saveRules(rules.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))) })),
       el("td", {}, r.name), el("td", {}, what(r)),
       el("td", {}, `${r.op} ${format(kind(r), r.threshold)} for ${r.hold_secs} s`),
-      el("td", {}, el("button", { class: "quiet", onclick: act(() => saveRules(rules.filter((_, j) => j !== i))) }, "Delete"))))));
+      el("td", {}, el("button", { class: "x", onclick: act(() => saveRules(rules.filter((_, j) => j !== i))) }, "Delete"))))));
   $("events").replaceChildren(a.events.length
     ? el("table", {}, el("tbody", {}, ...a.events.map((e) => el("tr", {}, el("td", {}, new Date(e.time).toLocaleString()),
       el("td", {}, badge(e.raised ? ["critical", "!", "Raised"] : ["good", "✓", "Cleared"])), el("td", {}, e.rule),
       el("td", {}, `${e.label}: ${format(e.kind, e.value)}`)))))
-    : el("p", { class: "muted" }, "No alerts since the monitor started."));
+    : el("p", { class: "empty" }, "No alerts since the monitor started."));
 }
 async function saveRules(next) {
   try { await api("api/alerts", "PUT", next); } finally { await loadAlerts(); }
@@ -586,7 +846,7 @@ async function loadHardware() {
   $("hardware-list").replaceChildren(el("p", { class: "muted" }, "Reading…"));
   try {
     const sections = await api("api/info");
-    $("hardware-list").replaceChildren(...sections.map((s) => el("div", { class: "card" }, el("h2", {}, s.title),
+    $("hardware-list").replaceChildren(...sections.map((s) => el("div", { class: "panel" }, el("h2", {}, s.title),
       el("dl", {}, ...s.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])))));
   } catch (e) {
     $("hardware-list").replaceChildren();
@@ -594,27 +854,70 @@ async function loadHardware() {
   }
 }
 
+// ---------------------------------------------------------------- floating window
+
+let floating = null;
+/** The plotted sensors in a small window. Browsers with picture-in-picture keep it on top of everything. */
+async function openFloating() {
+  if (floating) return floating.close();
+  const size = { width: 300, height: Math.min(420, 30 + 22 * Math.max(3, plotted.length)) };
+  floating = window.documentPictureInPicture ? await documentPictureInPicture.requestWindow(size) : window.open("", "sm-float", `popup,width=${size.width},height=${size.height}`);
+  if (!floating) throw new Error("The browser blocked the small window. Allow pop-ups for this page.");
+  const d = floating.document;
+  d.title = "System Monitor";
+  d.documentElement.dataset.theme = document.documentElement.dataset.theme ?? "";
+  d.head.replaceChildren(Object.assign(d.createElement("link"), { rel: "stylesheet", href: new URL("style.css", location.href).href }));
+  d.body.className = "floating";
+  d.body.replaceChildren(d.createElement("table"));
+  floating.addEventListener("pagehide", () => { floating = null; $("float").setAttribute("aria-pressed", "false"); });
+  $("float").setAttribute("aria-pressed", "true");
+  renderFloating();
+}
+function renderFloating() {
+  if (!floating) return;
+  const list = plotted.length ? plotted.map(sensor).filter(Boolean) : highlights().map((t) => t.s);
+  floating.document.querySelector("table")?.replaceChildren(el("tbody", {}, ...list.map((s) => el("tr", {},
+    el("td", { class: "name", title: title(s) }, s.name), el("td", { class: `n now${s.value !== null && tooHot(s) ? " hot" : ""}` }, format(s.kind, s.value))))));
+}
+
 // ---------------------------------------------------------------- wiring
 
-for (const [p, name] of Object.entries(PAGES)) $("tabs").append(el("button", { "data-page": p, onclick: () => open(p) }, name));
+for (const [p, name] of Object.entries(PAGES)) {
+  $("rail").append(el("button", { "data-page": p, title: name, "aria-label": name, onclick: () => open(p) }, svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: ICONS[p] }))));
+}
 $("category").append(el("option", { value: "" }, "All categories"), ...Object.entries(CATEGORIES).map(([v, n]) => el("option", { value: v }, n)));
 for (const id of ["export-format", "report-format"]) $(id).append(...Object.entries(FORMATS).map(([v, n]) => el("option", { value: v }, n)));
+$("overlay").append(...Object.entries(OVERLAYS).map(([v, n]) => el("option", { value: v }, n)));
 
-const theme = store.get("theme", null);
-if (theme) document.documentElement.dataset.theme = theme;
+const theme = store.get("theme", null) ?? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+document.documentElement.dataset.theme = theme;
 $("theme").onclick = () => {
-  const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
-  document.documentElement.dataset.theme = dark ? "light" : "dark";
-  store.set("theme", document.documentElement.dataset.theme);
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  if (floating) floating.document.documentElement.dataset.theme = next;
+  store.set("theme", next);
   if (page === "benchmarks") renderReports();
   render();
 };
 
-$("filter").oninput = $("category").onchange = render;
+$("filter").oninput = $("category").onchange = $("show-hidden").onchange = render;
 $("reset").onclick = act(() => api("api/stats/reset", "POST"));
 $("log").onclick = act(() => api(snap?.logging ? "api/log/stop" : "api/log/start", "POST"));
-$("range").onchange = render;
-$("add-sensor").onchange = (e) => { if (e.target.value) setPlotted([...plotted, e.target.value]); };
+$("hold").onclick = () => { holding = !holding; $("hold").setAttribute("aria-pressed", String(holding)); render(); };
+$("float").onclick = act(openFloating);
+$("stop-test").onclick = act(() => api("api/tests/stop", "POST"));
+$("system-report").onclick = act(async () => {
+  $("system-report").disabled = true;
+  try { await download("api/report", undefined, "GET"); } finally { $("system-report").disabled = false; }
+});
+$("custom-form").addEventListener("submit", act(async (e) => {
+  const f = e.target.elements;
+  if (!plotted.length) throw new Error("Tick the sensors to calculate from first.");
+  await saveTuning({ ...tuning, custom: [...tuning.custom, { name: f.name.value.trim(), op: f.op.value, sensors: plotted }] });
+  e.target.reset();
+}));
+$("range").onchange = $("lanes").onchange = render;
+$("add-sensor").onchange = (e) => { if (e.target.value) togglePlot(e.target.value, true); };
 $("clear-graphs").onclick = () => setPlotted([]);
 $("export").onclick = act(() => {
   const ids = $("export-scope").value === "all" ? [] : plotted.filter(sensor);
@@ -623,10 +926,27 @@ $("export").onclick = act(() => {
 });
 
 form.addEventListener("input", updatePlan);
-form.addEventListener("submit", act(async () => {
-  await api("api/tests/start", "POST", { runs: plannedRuns(), pause: Number(form.elements.pause.value) });
-  form.querySelector(".primary").disabled = true;
-}));
+form.addEventListener("submit", act(() => startRuns(plannedRuns())));
+$("enqueue").onclick = () => setQueue([...queue, ...plannedRuns()].slice(0, 50));
+$("run-queue").onclick = act(() => startRuns(queue));
+$("saved-plans").onchange = (e) => {
+  const p = plans.find((x) => x.name === e.target.value);
+  if (p) { form.elements.pause.value = p.pause; $("plan-name").value = p.name; setQueue(p.runs); }
+  $("delete-plan").disabled = !p;
+};
+const savePlans = async (next) => { await api("api/schedules", "PUT", next); plans = await api("api/schedules"); renderQueue(); };
+$("save-plan").onclick = act(async () => {
+  const name = $("plan-name").value.trim();
+  if (!name) throw new Error("Give the schedule a name first.");
+  await savePlans([...plans.filter((p) => p.name !== name), { name, pause: Number(form.elements.pause.value), runs: queue }]);
+  $("saved-plans").value = name;
+  $("delete-plan").disabled = false;
+});
+$("delete-plan").onclick = act(async () => {
+  const name = $("saved-plans").value;
+  if (confirm(`Delete the schedule "${name}"?`)) await savePlans(plans.filter((p) => p.name !== name));
+});
+$("overlay").onchange = act(renderOverlay);
 $("select-all").onclick = () => { selected = new Set(reports.map((r) => r.id)); renderReports(); };
 $("select-none").onclick = () => { selected.clear(); renderReports(); };
 $("export-reports").onclick = act(() => download("api/reports/export", { ids: [...selected], format: $("report-format").value }));
@@ -646,6 +966,12 @@ form2.addEventListener("submit", act(async () => {
   await saveRules([...rules, rule]);
   form2.reset();
 }));
+$("notify").checked = store.get("notify", false);
+$("notify").onchange = act(async (e) => {
+  const on = e.target.checked && (await window.Notification?.requestPermission()) === "granted";
+  if (e.target.checked && !on) { e.target.checked = false; throw new Error("The browser does not allow notifications for this page."); }
+  store.set("notify", on);
+});
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (page === "benchmarks") renderReports(); render(); }, 150); });
 
@@ -653,7 +979,8 @@ addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout
   try {
     snap = await api("api/snapshot");
     // First visit: plot temperatures and total load.
-    plotted ??= snap.sensors.filter((s) => s.id === "cpu/load" || (s.kind === "temperature" && ["cpu", "gpu"].includes(s.category) && !/^Core \d/.test(s.name))).map((s) => s.id).slice(0, 8);
+    plotted ??= snap.sensors.filter((s) => local(s) && (s.id === "cpu/load" || (s.kind === "temperature" && ["cpu", "gpu"].includes(s.category) && !/^Core \d/.test(s.name)))).map((s) => s.id).slice(0, 8);
+    announce(true);
   } catch (e) { fail(e); }
   plotted ??= [];
   const start = store.get("page", "overview");

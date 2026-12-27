@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use crate::alerts::Rule;
 use crate::export::{self, Format, Table};
 use crate::hub::Hub;
-use crate::stress::{self, Runner};
+use crate::stress::{self, Plan, Runner};
+use crate::tuning::Tuning;
 
 struct App {
     hub: Arc<Hub>,
@@ -114,9 +115,12 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/api/tests", get(tests))
         .route("/api/tests/start", post(start_tests))
         .route("/api/tests/stop", post(stop_tests))
+        .route("/api/tuning", get(tuning).put(set_tuning))
+        .route("/api/schedules", get(plans).put(set_plans))
+        .route("/api/report", get(system_report))
         .route("/api/reports", get(reports))
         .route("/api/reports/export", post(export_reports))
-        .route("/api/reports/{id}", delete(delete_report))
+        .route("/api/reports/{id}", delete(delete_report).get(report))
         .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(app.clone(), authorise));
     Router::new()
@@ -193,12 +197,16 @@ async fn history(State(app): Shared, Json(q): Json<Selection>) -> Reply {
 }
 
 fn download(table: Table, format: Format, name: &str) -> Result<Response, Error> {
+    Ok(attachment(table.write(format)?, format, name))
+}
+
+fn attachment(bytes: Vec<u8>, format: Format, name: &str) -> Response {
     let file = format!("{name}-{}.{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), format.extension());
     let headers = [
         (header::CONTENT_TYPE, format.mime().to_string()),
         (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),
     ];
-    Ok((headers, table.write(format)?).into_response())
+    (headers, bytes).into_response()
 }
 
 #[derive(Deserialize)]
@@ -253,14 +261,18 @@ async fn reset(State(app): Shared) -> Reply {
     Ok(Json(json!({})))
 }
 
-/// What can be tested here, and how the latest batch went.
+/// What can be tested here.
 async fn tests(State(app): Shared) -> Reply {
-    let gpus = blocking(stress::gpus).await?;
+    let own = app.hub.config.data_dir.clone();
+    let gpus = tokio::task::spawn_blocking(stress::gpus);
+    let drives = blocking(move || stress::storage::targets(&own)).await?;
+    let gpus = gpus.await?;
     Ok(Json(json!({
         "gpus": gpus,
         "threads": std::thread::available_parallelism().map_or(1, |n| n.get()),
         "simd": stress::cpu::instruction_sets(),
-        "latest": app.runner.latest(),
+        "cores": stress::cpu::cores(),
+        "drives": drives,
     })))
 }
 
@@ -282,7 +294,42 @@ async fn stop_tests(State(app): Shared) -> Reply {
 }
 
 async fn reports(State(app): Shared) -> Reply {
-    Ok(Json(serde_json::to_value(blocking(move || app.runner.saved()).await?)?))
+    let brief = move || app.runner.saved().into_iter().map(stress::Report::brief).collect::<Vec<_>>();
+    Ok(Json(serde_json::to_value(blocking(brief).await?)?))
+}
+
+/// One report with its timeline.
+async fn report(State(app): Shared, Path(id): Path<String>) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || app.runner.load(&id)).await??)?))
+}
+
+async fn plans(State(app): Shared) -> Reply {
+    Ok(Json(serde_json::to_value(app.runner.plans()?)?))
+}
+
+async fn set_plans(State(app): Shared, Json(plans): Json<Vec<Plan>>) -> Reply {
+    app.runner.save_plans(&plans)?;
+    Ok(Json(json!({})))
+}
+
+async fn tuning(State(app): Shared) -> Reply {
+    Ok(Json(serde_json::to_value(app.hub.tuning())?))
+}
+
+async fn set_tuning(State(app): Shared, Json(new): Json<Tuning>) -> Reply {
+    app.hub.set_tuning(new)?;
+    Ok(Json(json!({})))
+}
+
+/// The whole PC as one web page.
+async fn system_report(State(app): Shared) -> Result<Response, Error> {
+    let known = app.drivers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    blocking(move || {
+        let drivers = known.unwrap_or_else(|| Arc::new(crate::drivers::scan()));
+        let html = crate::report::system(&crate::inventory::collect(), &drivers, &app.hub.snapshot());
+        Ok(attachment(html.into_bytes(), Format::Html, "system-report"))
+    })
+    .await?
 }
 
 #[derive(Deserialize)]
@@ -295,15 +342,12 @@ async fn export_reports(State(app): Shared, Json(q): Json<ExportReports>) -> Res
     blocking(move || {
         let mut chosen = app.runner.saved();
         chosen.retain(|r| q.ids.contains(&r.id));
-        if q.format == Format::Json {
-            // The full reports say more than the table does.
-            let headers = [
-                (header::CONTENT_TYPE, "application/json"),
-                (header::CONTENT_DISPOSITION, "attachment; filename=\"benchmarks.json\""),
-            ];
-            return Ok((headers, serde_json::to_vec_pretty(&chosen)?).into_response());
+        // The full reports say more than the table does.
+        match q.format {
+            Format::Json => Ok(attachment(serde_json::to_vec_pretty(&chosen)?, q.format, "benchmarks")),
+            Format::Html => Ok(attachment(crate::report::runs(&chosen).into_bytes(), q.format, "benchmarks")),
+            _ => download(export::comparison(&chosen), q.format, "benchmarks"),
         }
-        download(export::comparison(&chosen), q.format, "benchmarks")
     })
     .await?
 }

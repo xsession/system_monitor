@@ -9,15 +9,18 @@ Without a command, `system-monitor` starts the dashboard. Add `--help` to any co
 | `record <file>` | Record sensors to a file. See [export](graphs.md#from-the-command-line) |
 | `drivers` | Scan drivers. `--problems` shows only what needs attention |
 | `info` | Describe the hardware |
-| `stress <test>` | Test stability: `cpu`, `memory`, `gpu`, `vram` or `power` |
+| `stress <test>` | Test stability: `cpu`, `linpack`, `memory`, `cpu-ram`, `gpu`, `vram`, `power`, `combined`, `storage`, `latency` or `monitor` |
 | `bench <test>` | Run a test with different settings and compare |
+| `schedule [name]` | Run a schedule saved in the dashboard; without a name, list them |
+| `watch -- <program>` | Run another program and record the sensors meanwhile |
+| `report <file>` | Save hardware, drivers and sensors as a web page |
 | `reports` | Compare saved runs. `--format` and `--output` choose where it goes |
 
 `stress gpu --list-gpus` prints the GPU numbers that `--gpu` takes.
 
 `--config <file>` works with every command and picks another [settings file](settings.md).
 
-`stress` exits with 0 only if the test passed. Files are never overwritten.
+`stress`, `schedule` and `watch` exit with 0 only if everything passed. Files are never overwritten.
 
 ## Use it from another device
 

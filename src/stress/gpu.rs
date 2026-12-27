@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use super::{Config, Control, GpuInfo, Test};
+use super::{Config, Control, GpuInfo};
 
 fn backend() -> wgpu::Backends {
     if cfg!(windows) {
@@ -140,11 +140,6 @@ impl Gpu {
     }
 }
 
-pub fn run(config: &Config, control: &Control) -> Result<()> {
-    let gpu = Gpu::open(config.gpu)?;
-    if config.test == Test::Vram { vram(&gpu, config, control) } else { core(&gpu, control) }
-}
-
 const ITEMS: u32 = 1 << 18;
 const INT_ROUNDS: u32 = 256;
 
@@ -199,7 +194,8 @@ struct Slot {
     group: wgpu::BindGroup,
 }
 
-fn core(gpu: &Gpu, control: &Control) -> Result<()> {
+pub fn core(index: usize, control: &Control) -> Result<()> {
+    let gpu = &Gpu::open(index)?;
     use wgpu::BufferUsages as U;
     let expected = reference();
     let pipeline = gpu.pipeline(&gpu.shader(CORE), "main");
@@ -264,10 +260,11 @@ fn core(gpu: &Gpu, control: &Control) -> Result<()> {
     let mut last = Instant::now();
     while !control.stopped() {
         let got = gpu.collect(pending[turn].clone(), &slots[turn].staging)?;
+        worker.add(flops, last.elapsed());
+        control.pace();
+        last = Instant::now();
         pending[turn] = submit(&slots[turn]);
         check(&got);
-        worker.add(flops, last.elapsed());
-        last = Instant::now();
         turn ^= 1;
     }
     gpu.wait(None)
@@ -306,13 +303,14 @@ fn verify(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#;
 
-fn vram(gpu: &Gpu, config: &Config, control: &Control) -> Result<()> {
+pub fn vram(index: usize, config: &Config, control: &Control) -> Result<()> {
+    let gpu = &Gpu::open(index)?;
     use wgpu::BufferUsages as U;
     const MIB: u64 = 1 << 20;
     let limits = gpu.device.limits();
     let largest = limits.max_buffer_size.min(limits.max_storage_buffer_binding_size).min(256 * MIB) / MIB * MIB;
     ensure!(largest > 0, "this GPU cannot bind a buffer large enough to test");
-    let wanted = config.memory_mb.unwrap_or(1024) * MIB;
+    let wanted = config.vram_mb.unwrap_or(1024) * MIB;
 
     let module = gpu.shader(VRAM);
     let store = gpu.pipeline(&module, "store");

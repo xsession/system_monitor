@@ -14,6 +14,7 @@ use crate::config::Config;
 use crate::logger::CsvLog;
 use crate::model::{Category, Kind, Reading};
 use crate::providers::{self, Poll, ProcessInfo, Provider};
+use crate::tuning::Tuning;
 use crate::util::now_ms;
 
 struct Entry {
@@ -40,6 +41,9 @@ pub struct SensorView {
     pub max: f64,
     pub avg: f64,
     pub limit: Option<f64>,
+    /// Hidden by the user; still recorded.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -85,6 +89,7 @@ pub struct Hub {
     pub config: Config,
     state: Mutex<State>,
     alerts: Mutex<Engine>,
+    tuning: Mutex<Tuning>,
     stop: AtomicBool,
 }
 
@@ -102,10 +107,18 @@ impl Hub {
             }),
             Err(_) => alerts::default_rules(),
         };
+        let tuning = match std::fs::read_to_string(config.data_dir.join("sensors.json")) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+                eprintln!("Ignoring invalid sensors.json: {e}");
+                Tuning::default()
+            }),
+            Err(_) => Tuning::default(),
+        };
         Arc::new(Self {
             config,
             state: Mutex::default(),
             alerts: Mutex::new(Engine::new(rules)),
+            tuning: Mutex::new(tuning),
             stop: AtomicBool::new(false),
         })
     }
@@ -140,6 +153,7 @@ impl Hub {
     }
 
     pub(crate) fn ingest(&self, now: u64, mut poll: Poll) {
+        lock(&self.tuning).apply(&mut poll.readings);
         poll.readings.retain(|r| r.value.is_finite());
         for event in lock(&self.alerts).evaluate(now, &poll.readings) {
             self.notify(&event);
@@ -220,6 +234,7 @@ impl Hub {
 
     pub fn snapshot(&self) -> Snapshot {
         let alerts = lock(&self.alerts).active();
+        let tuning = lock(&self.tuning).clone();
         let state = lock(&self.state);
         let sensors = state
             .order
@@ -237,6 +252,7 @@ impl Hub {
                 max: e.max,
                 avg: e.sum / e.count.max(1) as f64,
                 limit: e.last.limit,
+                hidden: tuning.hidden(&e.last.id),
             })
             .collect();
         Snapshot {
@@ -299,6 +315,28 @@ impl Hub {
 
     pub fn stop_log(&self) -> Option<LogStatus> {
         lock(&self.state).log.take().map(|l| LogStatus { path: l.path().into(), rows: l.rows })
+    }
+
+    pub fn tuning(&self) -> Tuning {
+        lock(&self.tuning).clone()
+    }
+
+    pub fn set_tuning(&self, new: Tuning) -> Result<()> {
+        new.validate()?;
+        let dir = &self.config.data_dir;
+        std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+        std::fs::write(dir.join("sensors.json"), serde_json::to_vec_pretty(&new)?).context("could not save sensors")?;
+        let old = std::mem::replace(&mut *lock(&self.tuning), new.clone());
+        // Corrected and calculated values are not comparable with the old ones.
+        let changed = |id: &str| {
+            let values = |t: &Tuning| t.adjust.get(id).map_or((None, None), |a| (a.scale, a.offset));
+            id.starts_with("custom/") || values(&old) != values(&new)
+        };
+        let mut state = lock(&self.state);
+        let State { entries, order, .. } = &mut *state;
+        entries.retain(|id, _| !changed(id));
+        order.retain(|id| entries.contains_key(id));
+        Ok(())
     }
 
     pub fn alert_rules(&self) -> (Vec<Rule>, Vec<Event>) {

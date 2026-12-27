@@ -15,16 +15,20 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `GET /api/alerts`, `PUT /api/alerts` | Read events and rules; replace the rules |
 | `POST /api/log/start`, `POST /api/log/stop` | CSV logging |
 | `POST /api/stats/reset` | Reset lowest, highest and average |
-| `GET /api/tests` | GPUs, thread count and instruction sets available for tests |
+| `GET /api/tuning`, `PUT /api/tuning` | Sensor names, corrections, hidden and calculated sensors |
+| `GET /api/report` | The whole PC as a web page |
+| `GET /api/tests` | GPUs, drives, cores and instruction sets available for tests |
+| `GET /api/schedules`, `PUT /api/schedules` | Saved schedules |
 | `POST /api/tests/start` | Start runs: `{"runs": [{"test": "cpu", "seconds": 60}], "pause": 10}` |
 | `POST /api/tests/stop` | Stop |
-| `GET /api/reports` | Saved runs |
+| `GET /api/reports` | Saved runs, without their course over time |
+| `GET /api/reports/<id>` | One run in full |
 | `POST /api/reports/export` | Comparison as a file: `{"ids": [...], "format": "xlsx"}` |
 | `DELETE /api/reports/<id>` | Delete a saved run |
 
-Formats are `csv`, `tsv`, `json`, `jsonl`, `xlsx` and `md`.
+Formats are `csv`, `tsv`, `json`, `jsonl`, `xlsx`, `md` and `html`.
 
-A run accepts `test`, `seconds`, `threads`, `simd` (`auto`, `base`, `avx2`, `avx512`), `memory_mb`, `gpu`, `cpu_limit`, `gpu_limit`, `stop_on_error` and `label`.
+A run accepts `test`, `seconds`, `threads`, `simd` (`auto`, `base`, `avx2`, `avx512`), `cores` (list), `cycle_seconds`, `load` (`steady`, `sweep`, `switch`), `memory_mb`, `vram_mb`, `gpus` (list), `folder`, `cpu_limit`, `gpu_limit`, `stop_on_error` and `label`.
 
 ```sh
 curl -H "X-System-Monitor: 1" -H "Content-Type: application/json" \

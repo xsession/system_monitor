@@ -9,11 +9,11 @@ use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use system_monitor::config::Config;
 use system_monitor::drivers::Status;
-use system_monitor::export::{self, Format, Table};
+use system_monitor::export::{self, Format};
 use system_monitor::hub::Hub;
 use system_monitor::model::format_value;
 use system_monitor::server::{self, Options};
-use system_monitor::stress::{self, Outcome, Runner, Simd, Test};
+use system_monitor::stress::{self, Load, Outcome, Runner, Simd, Test};
 
 /// Hardware monitor, driver scanner, stability tests and benchmarks.
 #[derive(Parser)]
@@ -60,13 +60,34 @@ enum Command {
         /// Sensor ids; `*` matches anything (default: all)
         #[arg(long = "sensor")]
         sensors: Vec<String>,
-        /// File to create; its extension picks the format (csv, tsv, json, jsonl, xlsx, md)
+        /// File to create; its extension picks the format (csv, tsv, json, jsonl, xlsx, md, html)
         output: PathBuf,
     },
     /// Test stability: load the hardware and check every result
     Stress(StressArgs),
     /// Run benchmarks with different settings and compare them
     Bench(BenchArgs),
+    /// Run a schedule saved in the dashboard, or list them
+    Schedule {
+        /// Name of the schedule (default: list all)
+        name: Option<String>,
+    },
+    /// Run another program and record the sensors meanwhile
+    Watch {
+        #[command(flatten)]
+        limits: Limits,
+        /// Stop the program after this many seconds
+        #[arg(long, default_value_t = 86_400)]
+        seconds: u64,
+        /// The program and its arguments
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Save a report on the whole PC as a web page
+    Report {
+        /// File to create, such as pc.html
+        output: PathBuf,
+    },
     /// Compare saved test and benchmark runs
     Reports {
         /// Report ids (default: all)
@@ -112,12 +133,26 @@ struct StressArgs {
     threads: Option<usize>,
     #[arg(long, value_enum, default_value = "auto")]
     simd: Simd,
-    /// RAM or GPU memory to test, in MiB
+    /// Logical CPUs to load, such as 0,2,4 (default: all)
+    #[arg(long, value_delimiter = ',')]
+    cores: Vec<usize>,
+    /// Test one core at a time, this many seconds each
+    #[arg(long)]
+    cycle_seconds: Option<u64>,
+    #[arg(long, value_enum, default_value = "steady")]
+    load: Load,
+    /// RAM or test file size, in MiB
     #[arg(long)]
     memory_mb: Option<u64>,
-    /// GPU number, as listed by `system-monitor stress gpu --list-gpus`
-    #[arg(long, default_value_t = 0)]
-    gpu: usize,
+    /// GPU memory to test, in MiB
+    #[arg(long)]
+    vram_mb: Option<u64>,
+    /// GPU numbers to test together, as listed by `system-monitor stress gpu --list-gpus`
+    #[arg(long, value_delimiter = ',')]
+    gpu: Vec<usize>,
+    /// Folder on the drive to test
+    #[arg(long)]
+    folder: Option<PathBuf>,
     #[arg(long)]
     list_gpus: bool,
     /// Keep going after a wrong result
@@ -143,9 +178,15 @@ struct BenchArgs {
     /// Instruction sets to compare, such as base,avx2
     #[arg(long, value_enum, value_delimiter = ',')]
     simd: Vec<Simd>,
-    /// Memory sizes to compare, in MiB
+    /// Load shapes to compare, such as steady,switch
+    #[arg(long, value_enum, value_delimiter = ',')]
+    load: Vec<Load>,
+    /// Sizes to compare, in MiB: RAM, GPU memory or test file
     #[arg(long, value_delimiter = ',')]
     memory_mb: Vec<u64>,
+    /// Folders on the drives to compare
+    #[arg(long, value_delimiter = ',')]
+    folder: Vec<PathBuf>,
     /// GPUs to compare, such as 0,1
     #[arg(long, value_delimiter = ',')]
     gpu: Vec<usize>,
@@ -242,31 +283,67 @@ fn run() -> Result<ExitCode> {
                 seconds: a.seconds,
                 threads: a.threads,
                 simd: a.simd,
+                cores: a.cores,
+                cycle_seconds: a.cycle_seconds,
+                load: a.load,
                 memory_mb: a.memory_mb,
-                gpu: a.gpu,
+                vram_mb: a.vram_mb,
+                gpus: a.gpu,
+                folder: a.folder.map(std::path::absolute).transpose()?,
                 cpu_limit: a.limits.cpu_limit,
                 gpu_limit: a.limits.gpu_limit,
                 stop_on_error: !a.keep_going,
-                label: None,
+                ..Default::default()
             };
-            let reports = run_tests(config, vec![run], Duration::ZERO)?;
-            for r in &reports {
-                print_report(&mut out, r)?;
+            return verdict(&mut out, &run_tests(config, vec![run], Duration::ZERO)?);
+        }
+        Command::Schedule { name: None } => {
+            let plans = Runner::new(Hub::new(config)).plans()?;
+            ensure!(!plans.is_empty(), "there are no saved schedules; make one on the Tests page");
+            for p in plans {
+                writeln!(out, "{}", p.name)?;
+                for r in p.runs {
+                    writeln!(out, "  {:>6} s  {}", r.seconds, r.describe())?;
+                }
             }
-            if reports.iter().any(|r| r.outcome != Outcome::Passed) {
-                return Ok(ExitCode::FAILURE);
-            }
+        }
+        Command::Schedule { name: Some(name) } => {
+            let plans = Runner::new(Hub::new(config.clone())).plans()?;
+            let plan = plans.into_iter().find(|p| p.name == name);
+            let plan = plan.with_context(|| format!("there is no schedule named \"{name}\""))?;
+            return verdict(&mut out, &run_tests(config, plan.runs, Duration::from_secs(plan.pause))?);
+        }
+        Command::Watch { limits, seconds, command } => {
+            let run = stress::Config {
+                test: Test::Monitor,
+                seconds,
+                cpu_limit: limits.cpu_limit,
+                gpu_limit: limits.gpu_limit,
+                label: Some(command.join(" ").chars().take(80).collect()),
+                command,
+                ..Default::default()
+            };
+            return verdict(&mut out, &run_tests(config, vec![run], Duration::ZERO)?);
+        }
+        Command::Report { output } => {
+            let mut file =
+                std::fs::File::create_new(&output).with_context(|| format!("could not create {}", output.display()))?;
+            let hub = started(config, false);
+            wait_for_polls(&hub, 2);
+            let (info, drivers) = (system_monitor::inventory::collect(), system_monitor::drivers::scan());
+            file.write_all(system_monitor::report::system(&info, &drivers, &hub.snapshot()).as_bytes())?;
+            eprintln!("Saved to {}", output.display());
         }
         Command::Bench(a) => {
             let runs = variants(&a);
             let reports = run_tests(config, runs, Duration::from_secs(a.pause))?;
-            deliver(&mut out, &export::comparison(&reports), a.format, a.output.as_deref())?;
+            deliver(&mut out, &reports, a.format, a.output.as_deref())?;
         }
         Command::Reports { ids, format, output } => {
             let mut reports = Runner::new(Hub::new(config)).saved();
             reports.retain(|r| ids.is_empty() || ids.contains(&r.id));
             ensure!(!reports.is_empty(), "there are no saved runs to compare");
-            deliver(&mut out, &export::comparison(&reports), format, output.as_deref())?;
+            deliver(&mut out, &reports, format, output.as_deref())?;
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -322,8 +399,9 @@ fn serve(config: Config, s: Serve) -> Result<()> {
 
 fn record(config: Config, seconds: u64, sensors: &[String], output: &std::path::Path) -> Result<()> {
     let extension = output.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    let format = <Format as clap::ValueEnum>::from_str(&extension, true)
-        .map_err(|_| anyhow::anyhow!("\"{extension}\" is not a known format; use csv, tsv, json, jsonl, xlsx or md"))?;
+    let format = <Format as clap::ValueEnum>::from_str(&extension, true).map_err(|_| {
+        anyhow::anyhow!("\"{extension}\" is not a known format; use csv, tsv, json, jsonl, xlsx, md or html")
+    })?;
     ensure!((1..=86_400).contains(&seconds), "record between 1 second and 24 hours");
     let mut config = config;
     config.history = config.history.max((seconds * 1000 / config.interval_ms) as usize + 10);
@@ -373,31 +451,42 @@ fn interrupt_flag() -> Result<Arc<AtomicBool>> {
 
 /// Every combination of the settings that matter for the chosen test.
 fn variants(a: &BenchArgs) -> Vec<stress::Config> {
-    fn options<T: Copy>(list: &[T], relevant: bool) -> Vec<Option<T>> {
-        if list.is_empty() || !relevant { vec![None] } else { list.iter().copied().map(Some).collect() }
-    }
-    let on_gpu = matches!(a.test, Test::Gpu | Test::Vram);
-    let mut out = Vec::new();
-    for threads in options(&a.threads, !on_gpu) {
-        for simd in options(&a.simd, matches!(a.test, Test::Cpu | Test::Power)) {
-            for memory_mb in options(&a.memory_mb, matches!(a.test, Test::Memory | Test::Vram)) {
-                for gpu in options(&a.gpu, on_gpu || a.test == Test::Power) {
-                    out.push(stress::Config {
-                        test: a.test,
-                        seconds: a.seconds,
-                        threads,
-                        simd: simd.unwrap_or_default(),
-                        memory_mb,
-                        gpu: gpu.unwrap_or(0),
-                        cpu_limit: a.limits.cpu_limit,
-                        gpu_limit: a.limits.gpu_limit,
-                        ..Default::default()
-                    });
-                }
+    let base = stress::Config {
+        test: a.test,
+        seconds: a.seconds,
+        cpu_limit: a.limits.cpu_limit,
+        gpu_limit: a.limits.gpu_limit,
+        ..Default::default()
+    };
+    let mut out = vec![base.clone()];
+    /// Replace every run by one run per value; leave them alone when there are none.
+    fn vary<T: Clone>(out: &mut Vec<stress::Config>, values: &[T], used: bool, set: impl Fn(&mut stress::Config, T)) {
+        if used && !values.is_empty() {
+            let old = std::mem::take(out);
+            for (run, v) in old.iter().flat_map(|r| values.iter().map(move |v| (r, v))) {
+                let mut run = run.clone();
+                set(&mut run, v.clone());
+                out.push(run);
             }
         }
     }
+    let only_vram = a.test == Test::Vram;
+    vary(&mut out, &a.threads, base.uses_threads(), |r, t| r.threads = Some(t));
+    vary(&mut out, &a.simd, base.uses_simd(), |r, s| r.simd = s);
+    vary(&mut out, &a.load, true, |r, l| r.load = l);
+    vary(&mut out, &a.memory_mb, true, |r, m| if only_vram { r.vram_mb = Some(m) } else { r.memory_mb = Some(m) });
+    vary(&mut out, &a.gpu, base.uses_gpu(), |r, g| r.gpus = vec![g]);
+    vary(&mut out, &a.folder, a.test == Test::Storage, |r, f| r.folder = Some(f));
     out
+}
+
+/// Print the reports; the exit code says whether everything passed.
+fn verdict(out: &mut impl std::io::Write, reports: &[stress::Report]) -> Result<ExitCode> {
+    for r in reports {
+        print_report(out, r)?;
+    }
+    let good = !reports.is_empty() && reports.iter().all(|r| r.outcome == Outcome::Passed);
+    Ok(if good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 fn run_tests(config: Config, runs: Vec<stress::Config>, pause: Duration) -> Result<Vec<stress::Report>> {
@@ -429,11 +518,14 @@ fn run_tests(config: Config, runs: Vec<stress::Config>, pause: Duration) -> Resu
 
 fn deliver(
     out: &mut impl std::io::Write,
-    table: &Table,
+    reports: &[stress::Report],
     format: Format,
     output: Option<&std::path::Path>,
 ) -> Result<()> {
-    let bytes = table.write(format)?;
+    let bytes = match format {
+        Format::Html => system_monitor::report::runs(reports).into_bytes(),
+        f => export::comparison(reports).write(f)?,
+    };
     match output {
         Some(path) => {
             let mut file =
@@ -546,6 +638,9 @@ fn print_report(out: &mut impl std::io::Write, r: &stress::Report) -> Result<()>
     }
     for t in &r.throttling {
         writeln!(out, "  Slowed down: {t}")?;
+    }
+    for h in &r.hardware {
+        writeln!(out, "  Hardware error: {h}")?;
     }
     Ok(())
 }

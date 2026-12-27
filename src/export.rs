@@ -23,6 +23,8 @@ pub enum Format {
     Xlsx,
     /// Markdown table
     Md,
+    /// Web page, ready to print
+    Html,
 }
 
 impl Format {
@@ -34,6 +36,7 @@ impl Format {
             Self::Jsonl => "jsonl",
             Self::Xlsx => "xlsx",
             Self::Md => "md",
+            Self::Html => "html",
         }
     }
 
@@ -45,6 +48,7 @@ impl Format {
             Self::Jsonl => "application/x-ndjson",
             Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             Self::Md => "text/markdown; charset=utf-8",
+            Self::Html => "text/html; charset=utf-8",
         }
     }
 }
@@ -63,7 +67,7 @@ pub struct Table {
     pub rows: Vec<Vec<Cell>>,
 }
 
-fn local(ms: u64) -> chrono::DateTime<chrono::Local> {
+pub(crate) fn local(ms: u64) -> chrono::DateTime<chrono::Local> {
     chrono::DateTime::from_timestamp_millis(ms as i64).unwrap_or_default().with_timezone(&chrono::Local)
 }
 
@@ -75,7 +79,7 @@ fn number(v: f64) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
-fn text(cell: &Cell) -> String {
+pub(crate) fn text(cell: &Cell) -> String {
     match cell {
         Cell::Empty => String::new(),
         Cell::Text(t) => t.clone(),
@@ -111,6 +115,7 @@ impl Table {
                 out
             }
             Format::Xlsx => self.xlsx()?,
+            Format::Html => crate::report::page("System Monitor", &crate::report::table(self)).into_bytes(),
         })
     }
 
@@ -220,6 +225,7 @@ pub fn comparison(reports: &[Report]) -> Table {
     ];
     columns.extend(sensors.iter().map(|s| s.0.to_string()));
     columns.push("Throttling".into());
+    columns.push("Hardware errors".into());
     let optional = |v: Option<f64>| v.map_or(Cell::Empty, Cell::Number);
     let rows = reports.iter().map(|r| {
         let outcome =
@@ -234,6 +240,7 @@ pub fn comparison(reports: &[Report]) -> Table {
         row.extend(units.iter().map(|u| optional(r.scores.iter().find(|s| s.unit == *u).map(|s| s.value))));
         row.extend(sensors.iter().map(|(_, category, kind)| optional(peak(r, *category, *kind))));
         row.push(Cell::Text(r.throttling.join("; ")));
+        row.push(Cell::Text(r.hardware.join("; ")));
         row
     });
     let rows = rows.collect();
@@ -262,6 +269,7 @@ mod tests {
         let json: Value = serde_json::from_str(&get(Format::Json)).unwrap();
         assert_eq!((json[0]["A, b|c"].as_f64(), json[1]["A, b|c"].is_null()), (Some(1.25), true));
         assert_eq!(get(Format::Jsonl).lines().count(), 2);
+        assert!(get(Format::Html).contains("<th>A, b|c</th>"));
         assert!(table().write(Format::Xlsx).unwrap().starts_with(b"PK"));
     }
 

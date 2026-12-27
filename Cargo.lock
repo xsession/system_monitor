@@ -1724,6 +1724,7 @@ dependencies = [
  "ctrlc",
  "dirs",
  "jni",
+ "libc",
  "nvml-wrapper",
  "open",
  "pollster",

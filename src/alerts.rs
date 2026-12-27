@@ -77,7 +77,19 @@ pub fn default_rules() -> Vec<Rule> {
         hold_secs,
         enabled: true,
     };
+    let fault = |name: &str, sensor: &str| Rule {
+        name: name.into(),
+        sensor: sensor.into(),
+        category: None,
+        kind: None,
+        op: Op::Above,
+        threshold: 0.0,
+        hold_secs: 0,
+        enabled: true,
+    };
     vec![
+        fault("The processor reported a hardware fault", "errors/mce"),
+        fault("The memory has errors", "errors/edac-uncorrected"),
         rule("CPU is very hot", Category::Cpu, Kind::Temperature, Op::Above, 95.0, 10),
         rule("GPU is very hot", Category::Gpu, Kind::Temperature, Op::Above, 88.0, 10),
         rule("Drive is hot", Category::Storage, Kind::Temperature, Op::Above, 70.0, 30),
@@ -191,7 +203,7 @@ mod tests {
     #[test]
     fn holds_before_raising_and_before_clearing() {
         let mut rules = default_rules();
-        rules.truncate(1);
+        rules.retain(|r| r.category == Some(Category::Cpu));
         let mut e = Engine::new(rules);
         assert!(e.evaluate(0, &temp(99.0)).is_empty());
         assert!(e.evaluate(5_000, &temp(99.0)).is_empty());

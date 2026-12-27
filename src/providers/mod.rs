@@ -7,6 +7,7 @@ pub mod lhm;
 pub mod linux;
 #[cfg(not(target_os = "android"))]
 pub mod nvidia;
+pub mod remote;
 pub mod smart;
 pub mod system;
 
@@ -62,6 +63,9 @@ pub fn all(config: &Config) -> Vec<Box<dyn Provider>> {
         if config.enabled("drm") {
             list.push(Box::new(linux::Drm::default()));
         }
+        if config.enabled("errors") {
+            list.push(Box::new(linux::Errors::default()));
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     if config.enabled("components") {
@@ -91,6 +95,14 @@ pub fn all(config: &Config) -> Vec<Box<dyn Provider>> {
     }
     if config.enabled("smart") && !cfg!(target_os = "android") {
         list.push(Box::new(Background::spawn(Duration::from_secs(120), smart::poll)));
+    }
+    #[cfg(windows)]
+    if config.enabled("errors") {
+        list.push(Box::new(Background::spawn(Duration::from_secs(60), system::whea)));
+    }
+    for r in config.remotes.clone() {
+        let every = Duration::from_millis(config.interval_ms.max(1000));
+        list.push(Box::new(Background::spawn(every, move |out| remote::poll(&r, out))));
     }
     list
 }

@@ -11,7 +11,7 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | Overview | See the most important values at a glance |
 | [Sensors](sensors.md) | Browse every reading with its lowest, highest and average value |
 | [Graphs](graphs.md) | Plot sensors over time and export the data |
-| [Tests & benchmarks](benchmarks.md) | Check stability and compare settings |
+| [Tests](benchmarks.md) | Check stability and compare settings |
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
 | [Alerts](alerts.md) | Get told when a value crosses a threshold |
 | Hardware | See what the machine is made of |
@@ -28,7 +28,9 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | AMD GPUs | With LibreHardwareMonitor | Yes | No | No |
 | Drive health (SMART) | With smartctl | With smartctl, as root | With smartctl | No |
 | Battery | Yes | Yes | Yes | Yes |
-| CPU, memory and GPU tests | Yes | Yes | Yes | Yes |
+| CPU, memory, GPU and drive tests | Yes | Yes | Yes | Yes |
 | Driver scan | Yes | Yes | Extensions only | No |
+
+Coming from another program? See how it [compares with HWiNFO and OCCT](compared.md).
 
 Next: [install it](install.md).

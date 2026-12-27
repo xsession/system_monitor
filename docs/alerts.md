@@ -2,12 +2,14 @@
 
 An alert fires when a sensor stays above or below a value for a set time. It clears after the value has been fine for just as long, so a value hovering at the threshold does not cause a stream of alerts.
 
-Active alerts appear at the top of every page. The Alerts page keeps the last 200 events until the monitor stops.
+Active alerts appear at the top of every page. The Alerts page keeps the last 200 events until the monitor stops. Tick **tell me with a desktop notification** to hear about new alerts while the dashboard is open in the background.
 
 ## Built-in rules
 
 | Rule | Condition |
 | --- | --- |
+| The processor reported a hardware fault | Any [machine check](sensors.md#hardware-errors) since the PC started |
+| The memory has errors | Any error that ECC memory could not correct |
 | CPU is very hot | Above 95 °C for 10 seconds |
 | GPU is very hot | Above 88 °C for 10 seconds |
 | Drive is hot | Above 70 °C for 30 seconds |

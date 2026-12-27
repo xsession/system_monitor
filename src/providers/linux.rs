@@ -311,6 +311,58 @@ impl Provider for Drm {
     }
 }
 
+/// Faults the hardware reports about itself: machine checks, memory errors
+/// found by ECC, and PCI Express link errors.
+pub struct Errors {
+    memory: Vec<PathBuf>,
+    links: Vec<PathBuf>,
+}
+
+impl Default for Errors {
+    fn default() -> Self {
+        let mut memory = sorted_dirs("/sys/devices/system/edac/mc");
+        memory.retain(|d| d.join("ce_count").exists());
+        let mut links = sorted_dirs("/sys/bus/pci/devices");
+        links.retain(|d| d.join("aer_dev_correctable").exists());
+        Self { memory, links }
+    }
+}
+
+/// Total of the line starting with `label`, over all processors.
+fn interrupts(text: &str, label: &str) -> Option<f64> {
+    let line = text.lines().find_map(|l| l.trim_start().strip_prefix(label)?.strip_prefix(':'))?;
+    Some(line.split_whitespace().map_while(|n| n.parse::<f64>().ok()).sum())
+}
+
+/// Last number of the TOTAL line in an AER statistics file.
+fn aer_total(text: &str) -> f64 {
+    let line = text.lines().find(|l| l.starts_with("TOTAL_ERR"));
+    line.and_then(|l| l.split_whitespace().last()?.parse().ok()).unwrap_or(0.0)
+}
+
+impl Provider for Errors {
+    fn poll(&mut self, out: &mut Poll) {
+        let mut add = |id: &str, name: &str, n: f64| {
+            let id = format!("errors/{id}");
+            out.readings.push(Reading::new(id, "Hardware errors", name, Category::Board, Kind::Count, n));
+        };
+        if let Some(n) = interrupts(&read("/proc/interrupts").unwrap_or_default(), "MCE") {
+            add("mce", "Machine check exceptions", n);
+        }
+        if !self.memory.is_empty() {
+            let total = |f: &str| self.memory.iter().filter_map(|d| read_num(d.join(f))).sum();
+            add("edac-corrected", "Memory errors, corrected", total("ce_count"));
+            add("edac-uncorrected", "Memory errors, not corrected", total("ue_count"));
+        }
+        if !self.links.is_empty() {
+            let total = |f: &str| self.links.iter().filter_map(|d| read(d.join(f))).map(|t| aer_total(&t)).sum::<f64>();
+            add("pcie-corrected", "PCI Express errors, corrected", total("aer_dev_correctable"));
+            let serious = total("aer_dev_nonfatal") + total("aer_dev_fatal");
+            add("pcie-uncorrected", "PCI Express errors, not corrected", serious);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +380,16 @@ mod tests {
     fn energy_counters_wrap() {
         assert_eq!(counter_delta(10.0, 30.0, 100.0), 20.0);
         assert_eq!(counter_delta(90.0, 5.0, 100.0), 15.0);
+    }
+
+    #[test]
+    fn error_counters() {
+        let text =
+            "           CPU0       CPU1\n MCE:          1          2   Machine check exceptions\n MCP:  9  9  polls";
+        assert_eq!(interrupts(text, "MCE"), Some(3.0));
+        assert_eq!(interrupts(text, "TRM"), None);
+        assert_eq!(aer_total("RxErr 4\nBadTLP 1\nTOTAL_ERR_COR 5"), 5.0);
+        assert_eq!(aer_total(""), 0.0);
     }
 
     #[test]

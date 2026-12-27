@@ -55,6 +55,7 @@ nav:
       - Driver scan: drivers.md
       - Alerts: alerts.md
       - Android app: android.md
+      - Compared with HWiNFO and OCCT: compared.md
   - Reference:
       - Command line: cli.md
       - Settings: settings.md

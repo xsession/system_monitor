@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -10,14 +10,25 @@ pub struct Config {
     pub interval_ms: u64,
     /// How many polls to keep for graphs.
     pub history: usize,
-    /// Providers to turn off: system, battery, hwmon, rapl, disk-io, drm, nvidia, smart, lhm, components.
+    /// Providers to turn off: system, battery, hwmon, rapl, disk-io, drm, nvidia, smart, lhm, components, errors.
     pub disable: Vec<String>,
     /// LibreHardwareMonitor web server, the source of motherboard sensors on Windows.
     pub lhm_url: Option<String>,
+    /// Other PCs running System Monitor, whose sensors are shown here too.
+    pub remotes: Vec<Remote>,
     /// Program started when an alert is raised or cleared. Details arrive in SYSTEM_MONITOR_* variables.
     pub alert_command: Option<String>,
     /// Where logs, reports and alert rules are kept.
     pub data_dir: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Remote {
+    pub name: String,
+    /// Such as http://192.168.1.20:8642
+    pub url: String,
+    pub token: Option<String>,
 }
 
 impl Default for Config {
@@ -27,6 +38,7 @@ impl Default for Config {
             history: 3600,
             disable: Vec::new(),
             lhm_url: cfg!(windows).then(|| "http://127.0.0.1:8085/data.json".to_string()),
+            remotes: Vec::new(),
             alert_command: None,
             data_dir: dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("system-monitor"),
         }
@@ -52,6 +64,11 @@ impl Config {
         }
         let text = std::fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
         let mut config: Self = toml::from_str(&text).with_context(|| format!("invalid config {}", path.display()))?;
+        for (i, r) in config.remotes.iter().enumerate() {
+            ensure!(!r.name.is_empty() && !r.name.contains('/'), "a remote needs a name without slashes");
+            ensure!(config.remotes[..i].iter().all(|o| o.name != r.name), "two remotes are named \"{}\"", r.name);
+            ensure!(r.url.starts_with("http://"), "the address of {} must start with http://", r.name);
+        }
         config.interval_ms = config.interval_ms.clamp(250, 60_000);
         config.history = config.history.clamp(60, 86_400);
         Ok(config)

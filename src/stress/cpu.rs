@@ -1,11 +1,12 @@
 //! CPU test: chained matrix products plus integer hashing. The same input must
 //! give bit-identical output every time, on every core.
 
+use std::cell::OnceCell;
 use std::time::Instant;
 
 use anyhow::{Result, ensure};
 
-use super::{Config, Control, Simd};
+use super::{Config, Control, Simd, Test, Worker};
 
 /// 96x96 doubles: three matrices of 72 KiB keep L1 and L2 busy.
 const N: usize = 96;
@@ -45,7 +46,7 @@ impl Work {
     }
 }
 
-fn mix(x: u64) -> u64 {
+pub(super) fn mix(x: u64) -> u64 {
     let x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     let x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -142,6 +143,11 @@ pub fn instruction_sets() -> Vec<&'static str> {
     [Simd::Base, Simd::Avx2, Simd::Avx512].into_iter().filter_map(|s| Kernel::pick(s).ok()).map(Kernel::name).collect()
 }
 
+/// Numbers of the logical CPUs that can be chosen; empty where the system does not allow it.
+pub fn cores() -> Vec<usize> {
+    core_affinity::get_core_ids().unwrap_or_default().into_iter().map(|c| c.id).collect()
+}
+
 pub fn run(config: &Config, control: &Control) -> Result<()> {
     let kernel = Kernel::pick(config.simd)?;
     let work = Work::new();
@@ -155,13 +161,45 @@ pub fn run(config: &Config, control: &Control) -> Result<()> {
         );
     }
 
-    let cores = core_affinity::get_core_ids().unwrap_or_default();
-    let count = config.threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
-    let workers: Vec<_> = (0..count).map(|i| control.worker(format!("Thread {i}"), "GFLOPS")).collect();
+    let mut cores = core_affinity::get_core_ids().unwrap_or_default();
+    if !config.cores.is_empty() {
+        cores.retain(|c| config.cores.contains(&c.id));
+    }
+    // One block, checked and counted.
+    let step = |worker: &Worker, cpu: usize, a: &mut [f64], b: &mut [f64]| {
+        let started = Instant::now();
+        for _ in 0..16 {
+            let got = kernel.run(std::hint::black_box(&work), a, b);
+            if got != expected {
+                worker.error(1, || format!("logical CPU {cpu}: got {got:016x}, expected {expected:016x}"));
+            }
+        }
+        worker.add(16 * FLOPS, started.elapsed());
+    };
+
+    if let Some(seconds) = config.cycle_seconds.filter(|_| config.test == Test::Cpu) {
+        ensure!(!cores.is_empty(), "this system does not allow choosing cores");
+        let workers: Vec<OnceCell<_>> = cores.iter().map(|_| OnceCell::new()).collect();
+        for (core, slot) in cores.iter().zip(&workers).cycle() {
+            if control.stopped() {
+                break;
+            }
+            core_affinity::set_for_current(*core);
+            let worker = slot.get_or_init(|| control.worker(format!("CPU {}", core.id), "GFLOPS per core"));
+            let turn = Instant::now();
+            while !control.stopped() && turn.elapsed().as_secs() < seconds {
+                step(worker, core.id, &mut a, &mut b);
+                control.pace();
+            }
+        }
+        return Ok(());
+    }
+
+    let workers: Vec<_> = (0..config.thread_count()).map(|i| control.worker(format!("Thread {i}"), "GFLOPS")).collect();
     std::thread::scope(|scope| {
         for (i, worker) in workers.iter().enumerate() {
             let core = (!cores.is_empty()).then(|| cores[i % cores.len()]);
-            let work = &work;
+            let step = &step;
             scope.spawn(move || {
                 // Pinned, so an error names the core that made it.
                 if let Some(core) = core {
@@ -170,19 +208,8 @@ pub fn run(config: &Config, control: &Control) -> Result<()> {
                 let mut a = vec![0.0; N * N];
                 let mut b = vec![0.0; N * N];
                 while !control.stopped() {
-                    let started = Instant::now();
-                    for _ in 0..16 {
-                        let got = kernel.run(std::hint::black_box(work), &mut a, &mut b);
-                        if got != expected {
-                            worker.error(1, || {
-                                format!(
-                                    "logical CPU {}: got {got:016x}, expected {expected:016x}",
-                                    core.map_or(i, |c| c.id)
-                                )
-                            });
-                        }
-                    }
-                    worker.add(16 * FLOPS, started.elapsed());
+                    step(worker, core.map_or(i, |c| c.id), &mut a, &mut b);
+                    control.pace();
                 }
             });
         }

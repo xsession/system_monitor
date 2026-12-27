@@ -11,6 +11,8 @@ pub mod inventory;
 pub mod logger;
 pub mod model;
 pub mod providers;
+pub mod report;
 pub mod server;
 pub mod stress;
+pub mod tuning;
 pub mod util;

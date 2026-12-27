@@ -297,3 +297,18 @@ impl Provider for Battery {
         }
     }
 }
+
+/// Hardware errors in the Windows event log. Event 17 is a corrected PCI
+/// Express link error, which is far less serious than the rest.
+#[cfg(windows)]
+pub fn whea(out: &mut Poll) -> bool {
+    const SCRIPT: &str = "$e = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'} -ErrorAction SilentlyContinue); $l = @($e | Where-Object Id -eq 17).Count; \"$($e.Count - $l) $l\"";
+    let args = ["-NoProfile", "-NonInteractive", "-Command", SCRIPT];
+    let Ok(text) = crate::util::run("powershell.exe", &args, Duration::from_secs(50)) else { return false };
+    let counts: Vec<f64> = text.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    let names = [("errors/whea", "Hardware errors logged"), ("errors/pcie-corrected", "PCI Express errors, corrected")];
+    for ((id, name), n) in names.into_iter().zip(&counts) {
+        out.readings.push(Reading::new(id, "Hardware errors", name, Category::Board, Kind::Count, *n));
+    }
+    counts.len() == 2
+}
