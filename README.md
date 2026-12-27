@@ -6,6 +6,7 @@ Shows what your computer's hardware is doing, checks its drivers, tests its stab
 - **Graphs and export:** plot any sensors together; save data as CSV, Excel, JSON, JSON Lines, TSV, Markdown or HTML, and charts as PNG or SVG
 - **Tests and benchmarks:** CPU, Linpack, RAM, GPU, GPU memory and drive tests that verify every result, stop at a temperature limit, run on a schedule, and compare runs with different settings
 - **Driver scan:** which device uses which driver and version, what is wrong, and how to fix it
+- **Network and security:** which program or container talks to whom, locally or through a chosen VPN, with live checks for weak spots, malware and break-ins
 - **Health:** drives that are about to fail, what slows the PC down, what is set up badly, and what happened before a crash
 - **Home Assistant and your own scripts:** send sensors over MQTT, and add values from any program
 - **Alerts and logging:** thresholds on any sensor, messages to your phone or chat, months of history, CSV logs, a Prometheus endpoint, sensors of other PCs

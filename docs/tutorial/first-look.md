@@ -17,11 +17,11 @@ Your browser opens `http://127.0.0.1:8642`. That address means "this PC", so nob
 
 - **The tiles** show the value now, with its recent course below it.
 - **CPU threads** has one bar for each logical CPU. The number at the right is its clock in MHz.
-- **Programs** lists what is busiest. Start here when the fan gets loud.
+- **Programs** lists what is busiest. Start here when the fan gets loud. For Python, Docker and similar, it [shows what runs inside](../sensors.md#programs).
 - **Temperatures** puts the hottest part first. A value turns orange or red as it nears its limit.
 - **The status line** at the bottom says whether the dashboard is connected and whether an alert is up.
 
-On the left are the other pages: Sensors, Graphs, Tests, Drivers, Health, Alerts and Hardware. Point at an icon to see its name.
+On the left are the other pages: Sensors, Graphs, Tests, Drivers, Network, Health, Alerts and Hardware. Point at an icon to see its name.
 
 ## Try the buttons on top
 

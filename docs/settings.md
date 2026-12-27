@@ -21,6 +21,9 @@ history_days = 90
 # Whether the history and the alerts name the programs that were busy
 record_programs = true
 
+# Whether to watch connections and look for signs of malware and break-ins
+watch_network = true
+
 # Sources to turn off
 disable = ["smart"]
 

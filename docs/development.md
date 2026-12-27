@@ -7,6 +7,7 @@
 | `src/providers/` | Sensor sources, one file each |
 | `src/hub.rs` | Polls the sources, keeps statistics and history |
 | `src/drivers/` | Driver scan per system |
+| `src/network.rs`, `src/security.rs` | Connections, and the live checks |
 | `src/stress/` | Tests and the runner that queues, watches and saves them |
 | `src/export.rs` | File formats |
 | `src/server.rs` | Dashboard server and API |
@@ -23,6 +24,8 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+CI checks with the Rust version set in `.github/workflows/ci.yml`. To move to a newer one, run `cargo clippy` with it, fix what it reports, and raise the version there.
 
 The dashboard is compiled into the program, so rebuild after editing `web/`.
 

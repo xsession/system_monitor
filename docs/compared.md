@@ -21,6 +21,7 @@ System Monitor covers most of what these two programs do, on more systems, but n
 | Motherboard chips on Windows | Through LibreHardwareMonitor. Reading them directly takes a signed kernel driver |
 | Driver problems and fixes | Yes. Neither of the two does this |
 | Drive failure signs, causes of slowdowns, crash timeline | Yes, see [Health](health.md) |
+| Connections per program and VPN, signs of malware and break-ins | Yes, see [Network and security](network.md). Neither of the two does this |
 | Frame times | Yes, from MangoHud and PresentMon [recordings](benchmarks.md#frame-times). No overlay in games |
 | Driver and firmware updates | Finds them, see [Drivers](drivers.md#look-for-updates). Does not install them |
 | Fan control | No. A fan left at a low speed after a crash can damage hardware |

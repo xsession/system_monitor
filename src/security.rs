@@ -95,7 +95,9 @@ pub struct Memory {
     slow_found: Vec<Found>,
     hourly_found: Vec<Found>,
     /// Router address and hardware address per network, and how often its link changed.
+    #[cfg(target_os = "linux")]
     routers: HashMap<String, (String, String, String)>,
+    #[cfg(target_os = "linux")]
     resets: Option<u64>,
     /// Programs that start by themselves now.
     startup: BTreeMap<String, String>,
@@ -202,11 +204,12 @@ pub fn check(look: &Look, memory: &mut Memory) -> Vec<Found> {
     linux::quick(look, memory, &mut list);
     if memory.slow.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
         memory.slow = Some(Instant::now());
-        let mut slow = Vec::new();
         memory.startup = startup();
         #[cfg(target_os = "linux")]
-        linux::slow(look, &mut slow);
-        memory.slow_found = slow;
+        {
+            memory.slow_found.clear();
+            linux::slow(look, &mut memory.slow_found);
+        }
     }
     if memory
         .hourly

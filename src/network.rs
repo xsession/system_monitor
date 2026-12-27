@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -164,7 +163,7 @@ fn medium(name: &str) -> Medium {
     }
     #[cfg(target_os = "linux")]
     {
-        let at = PathBuf::from("/sys/class/net").join(name);
+        let at = std::path::Path::new("/sys/class/net").join(name);
         let kind = std::fs::read_to_string(at.join("uevent")).unwrap_or_default();
         if kind.contains("DEVTYPE=wireguard") {
             return Medium::Vpn;
@@ -223,6 +222,7 @@ fn far(text: &str) -> Option<SocketAddr> {
     address(text).filter(|a| a.port() != 0)
 }
 
+#[cfg(any(target_os = "linux", target_os = "android", test))]
 /// Output of `ss -tunapieHO`.
 fn parse_ss(text: &str) -> Vec<Socket> {
     text.lines()

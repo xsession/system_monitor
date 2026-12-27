@@ -15,7 +15,8 @@ System Monitor is one program with one heartbeat. Once a second a single thread,
 | [Alerts](alerts.md) | Why an alert does not flicker, and how messages survive an outage |
 | [Tests](tests.md) | How a program can notice that the hardware computes wrongly |
 | [Health and drivers](diagnosis.md) | How findings are reached, and what they cannot know |
-| [Security](security.md) | Who can reach the dashboard, and what stops the others |
+| [Network and security](network.md) | How connections are matched to programs and VPNs, and how break-ins show |
+| [Protecting the dashboard](security.md) | Who can reach the dashboard, and what stops the others |
 
 ## Choices behind it
 

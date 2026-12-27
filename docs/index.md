@@ -24,6 +24,7 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | [Graphs](graphs.md) | Plot sensors over time and export the data |
 | [Tests](benchmarks.md) | Check stability and compare settings |
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
+| [Network](network.md) | See who uses the network or VPN, and spot weak spots, malware and break-ins |
 | [Health](health.md) | Find failing drives, causes of slowdowns, and what led to a crash |
 | [Home Assistant](home-assistant.md) | Show this PC's sensors in your smart home |
 | [Alerts](alerts.md) | Get told here or on your phone when something is wrong |
@@ -43,6 +44,8 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | Battery | Yes | Yes | Yes | Yes |
 | CPU, memory, GPU and drive tests | Yes | Yes | Yes | Yes |
 | Driver scan | Yes | Yes | Extensions only | No |
+| Connections and open ports | Yes | Yes | Yes | No |
+| [Security checks](network.md#live-checks) | Some | Most | Some | No |
 
 Coming from another program? See how it [compares with HWiNFO and OCCT](compared.md).
 

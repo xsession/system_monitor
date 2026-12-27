@@ -10,6 +10,8 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `POST /api/history` | Past readings: `{"ids": [...], "seconds": 300}`. Over an hour, `low` and `high` hold the extremes |
 | `GET /api/programs?time=<ms>` | The busiest programs at a time, in milliseconds since 1970 |
 | `GET /api/health` | Drives, slowdowns, services and the last 30 days |
+| `GET /api/network` | Networks, connections, open ports and findings of the live checks |
+| `POST /api/network/expected` | Accept a finding: `{"key": "...", "expected": true}` |
 | `POST /api/export` | The same as a file: add `"format"`. An empty `ids` means all sensors |
 | `GET /api/info` | Hardware description |
 | `GET /api/drivers` | Latest driver scan |

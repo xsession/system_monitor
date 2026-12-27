@@ -1,4 +1,4 @@
-# Security
+# Protecting the dashboard
 
 The dashboard can start tests and shows a lot about your PC. A web server on your own PC also has a special weakness: every website you visit runs in the same browser. This is what protects it.
 

@@ -64,7 +64,7 @@ copyright = "System Monitor contributors"
 extended-description = "Shows temperatures, clocks, voltages, power and load, checks drivers, tests stability and compares benchmarks in a local web dashboard."
 section = "utils"
 depends = "$auto"
-recommends = "smartmontools, pci.ids"
+recommends = "smartmontools, pci.ids, iproute2"
 assets = [
   ["target/release/system-monitor", "usr/bin/", "755"],
   ["packaging/linux/system-monitor.desktop", "usr/share/applications/", "644"],
@@ -82,3 +82,4 @@ assets = [
 [package.metadata.generate-rpm.recommends]
 smartmontools = "*"
 hwdata = "*"
+iproute = "*"

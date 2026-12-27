@@ -73,6 +73,18 @@ If a program fails, the Overview page says why.
 
 The Overview page lists the busiest programs. Click a column to sort by processor, memory, disk or GPU use. A dash means that the system does not say: on Linux, disk use of other users' programs needs root.
 
+[![The list of programs: python with its scripts, and containers with what runs in them](assets/tutorial/programs.png){ width="380" }](assets/tutorial/programs.png)
+
+*Example data.*
+
+The list looks inside programs that run other programs:
+
+- **Scripts.** Python, Node.js, Java, shells and similar show which script or `.jar` they run. If a script has a common name such as `main.py`, its folder is shown too.
+- **Containers.** On Linux, a Docker or Podman container shows its name and what runs in it. Without access to Docker, it shows the start of its id. On Windows and macOS, containers run in a virtual machine and appear as one program.
+- **Groups.** Processes that belong together are added up. Click the name to open or close a group. Shared memory is counted for each process, so a group's memory can look too high.
+
+The history, alerts and the Network page use the same names, for example `train.py (python) in trainer`. Command lines are never shown or stored, because they can contain passwords.
+
 If a sensor exists but cannot be read, the Overview page says why.
 
 ## Windows

@@ -207,5 +207,6 @@ body.floating td { border-color: var(--line-soft); }
   #status-host, #status-version, #status-poll { display: none; }
 }
 .wide { overflow-x: auto; }
-#net-programs td.n, #net-connections td.n { white-space: nowrap; }
+#net-programs td.n, #net-connections td { white-space: nowrap; }
+#net-programs td.name { min-width: 130px; }
 .finding button { margin-top: 4px; }

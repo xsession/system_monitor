@@ -18,6 +18,7 @@ Active alerts appear at the top of every page. The Alerts page keeps the last 20
 | A drive reports a critical condition | At once |
 | A drive has new errors | Whenever its count of errors and bad sectors grows |
 | Another PC stopped answering | No answer for 60 seconds |
+| Possible malware or break-in | Any red finding of the [live checks](network.md#live-checks) |
 | A fan stands still while it is hot | For 60 seconds. Only a fan that was turning before, and only when the processor is at 70 °C or the GPU at 65 °C |
 
 Turn them off or delete them if they do not suit your hardware.

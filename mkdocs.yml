@@ -59,7 +59,8 @@ nav:
       - 3. Test the PC: tutorial/test.md
       - 4. Find problems: tutorial/problems.md
       - 5. Get told: tutorial/alerts.md
-      - 6. Keep it running: tutorial/keep-running.md
+      - 6. Watch the network: tutorial/network.md
+      - 7. Keep it running: tutorial/keep-running.md
   - How it works:
       - theory/index.md
       - Measuring: theory/measuring.md
@@ -67,12 +68,14 @@ nav:
       - Alerts: theory/alerts.md
       - Tests: theory/tests.md
       - Health and drivers: theory/diagnosis.md
-      - Security: theory/security.md
+      - Network and security: theory/network.md
+      - Protecting the dashboard: theory/security.md
   - Guide:
       - Sensors: sensors.md
       - Graphs and export: graphs.md
       - Tests and benchmarks: benchmarks.md
       - Driver scan: drivers.md
+      - Network and security: network.md
       - Health: health.md
       - Alerts: alerts.md
       - Home Assistant: home-assistant.md

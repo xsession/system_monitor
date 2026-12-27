@@ -4,7 +4,7 @@ You will not watch the dashboard all day. Alerts do it for you.
 
 ## Make a rule
 
-[![Adding a rule for CPU load, then a test makes the alert appear and clear](../assets/tutorial/alert-rule.gif)](../assets/tutorial/alert-rule.gif)
+[![Adding a rule for CPU load, then a test makes the alert appear](../assets/tutorial/alert-rule.gif)](../assets/tutorial/alert-rule.gif)
 
 *Sped up.*
 
@@ -36,4 +36,4 @@ This uses [ntfy](https://ntfy.sh), a free app that needs no account.
 
 The messages name the sensor and the busiest programs, and pass through the ntfy server. [`record_programs = false`](../alerts.md#phone-and-chat) leaves the program names out.
 
-More: [Alerts](../alerts.md), also for Discord, Telegram and others. Next: [keep it running](keep-running.md).
+More: [Alerts](../alerts.md), also for Discord, Telegram and others. Next: [watch the network](network.md).
