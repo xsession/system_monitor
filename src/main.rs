@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
+use system_monitor::ai::mcp;
+use system_monitor::ai::tools::{SKILLS, TOOLS, about};
 use system_monitor::config::Config;
 use system_monitor::drivers::Status;
 use system_monitor::export::{self, Format};
@@ -112,6 +114,8 @@ enum Command {
         /// File to create, such as pc.html
         output: PathBuf,
     },
+    /// Offer the monitor to AI programs as an MCP server, over standard input and output
+    Mcp(McpArgs),
     /// Compare saved test and benchmark runs
     Reports {
         /// Report ids (default: all)
@@ -146,6 +150,31 @@ struct Serve {
     /// Run without a console window (Windows)
     #[arg(long)]
     background: bool,
+}
+
+#[derive(clap::Args)]
+struct McpArgs {
+    /// Address of the running monitor; without one, the sensors are read directly
+    #[arg(long, default_value = "http://127.0.0.1:8642")]
+    url: String,
+    /// Token of the running monitor
+    #[arg(long, env = "SYSTEM_MONITOR_TOKEN", hide_env_values = true)]
+    token: Option<String>,
+    /// Offer only tools that look, none that start a test or change an alert
+    #[arg(long)]
+    read_only: bool,
+    /// Print the settings entry for a client, and end
+    #[arg(long, value_enum, value_name = "SHAPE")]
+    print: Option<mcp::Shape>,
+    /// Set up a client, and end. Its old settings file is kept beside the new one
+    #[arg(long, value_enum, value_name = "CLIENT")]
+    install: Option<mcp::Client>,
+    /// The client's settings folder, if it is not the usual one
+    #[arg(long, requires = "install")]
+    folder: Option<PathBuf>,
+    /// List the tools and skills, and end
+    #[arg(long)]
+    list: bool,
 }
 
 #[derive(clap::Args)]
@@ -257,6 +286,28 @@ fn run() -> Result<ExitCode> {
         Command::Serve(s) => {
             drop(out);
             serve(config, s)?;
+        }
+        Command::Mcp(m) => {
+            if let Some(shape) = m.print {
+                writeln!(out, "{}", mcp::entry(shape)?)?;
+            } else if let Some(client) = m.install {
+                for line in mcp::install(client, m.folder)? {
+                    writeln!(out, "{line}")?;
+                }
+            } else if m.list {
+                writeln!(out, "Tools")?;
+                for t in TOOLS {
+                    writeln!(out, "  {:<13} {}{}", t.name, t.title, if t.changes { " (asks first)" } else { "" })?;
+                }
+                writeln!(out, "\nSkills")?;
+                for (name, text) in SKILLS {
+                    writeln!(out, "  {name:<13} {}", about(text))?;
+                }
+            } else {
+                // The answers are written from other threads.
+                drop(out);
+                mcp::serve(config, &m.url, m.token, m.read_only)?;
+            }
         }
         Command::Sensors { json, watch } => {
             let hub = started(config, false);

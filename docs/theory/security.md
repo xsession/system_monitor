@@ -20,12 +20,12 @@ The page may also only load its own files, and other websites cannot embed it.
 
 ## Programs and secrets
 
-The dashboard can never set a program to run, a phone service or a password. These exist only in the [settings file](../settings.md). So even someone who has the token cannot use the dashboard to run a program of their own on your PC.
+The dashboard can never set a program to run, a phone service or its password. These exist only in the [settings file](../settings.md). The one secret it takes is the key for the [assistant](../assistant.md)'s model. It never shows that key again, and deletes the key of a model server when you change the server's address. So even someone who has the token cannot use the dashboard to run a program of their own on your PC.
 
 ## What it does not protect against
 
 - **Listening in.** The connection is not encrypted. In a network you do not trust, use a VPN or an SSH tunnel.
-- **Someone with the token.** They see everything and can start tests, which load the PC.
+- **Someone with the token.** They see everything, can start tests, which load the PC, and can ask the assistant, which may cost you money.
 - **Programs on the same PC.** On `127.0.0.1` no token is needed, so other programs and users of this PC can open the dashboard. Set a token if that matters.
 
 ## Rights

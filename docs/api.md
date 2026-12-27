@@ -28,6 +28,13 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `GET /api/schedules`, `PUT /api/schedules` | Saved schedules |
 | `POST /api/tests/start` | Start runs: `{"runs": [{"test": "cpu", "seconds": 60}], "pause": 10}` |
 | `POST /api/tests/stop` | Stop |
+| `GET /api/ai` | The chat with the [assistant](assistant.md). `?known=<version>` answers briefly if nothing changed |
+| `POST /api/ai/send`, `POST /api/ai/stop` | Ask: `{"text": "..."}`; stop the answer |
+| `POST /api/ai/allow` | Answer a request to change something: `{"step": 3, "yes": true}` |
+| `DELETE /api/ai` | Begin a new chat |
+| `GET /api/ai/settings`, `PUT /api/ai/settings` | The model. Saved keys are never returned |
+| `POST /api/ai/tool` | Run one [tool](assistant.md#tools): `{"name": "overview", "arguments": {}}` |
+| `POST /mcp` | [MCP](assistant.md#another-pc) over HTTP |
 | `GET /api/reports` | Saved runs, without their course over time |
 | `GET /api/reports/<id>` | One run in full |
 | `POST /api/reports/export` | Comparison as a file: `{"ids": [...], "format": "xlsx"}` |

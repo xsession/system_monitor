@@ -1,5 +1,6 @@
 //! System Monitor: sensors, drivers, stability tests and benchmarks for any PC.
 
+pub mod ai;
 pub mod alerts;
 #[cfg(target_os = "android")]
 mod android;

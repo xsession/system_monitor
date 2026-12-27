@@ -66,3 +66,5 @@ A misspelled setting is reported when the program starts.
 ## Data folder
 
 By default: `%LOCALAPPDATA%\system-monitor` on Windows, `~/.local/share/system-monitor` on Linux, and `~/Library/Application Support/system-monitor` on macOS. Started with `sudo`, the program uses root's folders.
+
+The settings of the [assistant](assistant.md) are here too, in `ai.json`. Change them in the dashboard.

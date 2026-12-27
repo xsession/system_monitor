@@ -1,4 +1,4 @@
-# 7. Keep it running
+# 8. Keep it running
 
 History and alerts only work while the monitor runs. So let it start with the PC.
 

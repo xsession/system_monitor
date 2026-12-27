@@ -37,4 +37,4 @@ rm /tmp/xmrig
 
 If a finding has a cause you know, press **This is expected**. It moves to the end and stays quiet, also after a restart. **Warn me again** undoes that.
 
-More: [Network and security](../network.md). Next: [keep it running](keep-running.md).
+More: [Network and security](../network.md). Next: [ask the assistant](assistant.md).

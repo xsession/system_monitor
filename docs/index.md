@@ -2,7 +2,7 @@
 
 System Monitor shows what your computer's hardware is doing, checks its drivers, tests its stability and compares benchmarks. It runs on Windows, Linux, macOS and Android.
 
-The program is a single file. It reads the sensors, and serves a dashboard to your own browser at `http://127.0.0.1:8642`. Nothing is sent anywhere, unless you set up [notifications](alerts.md#phone-and-chat) or [Home Assistant](home-assistant.md), or [look for updates](drivers.md#look-for-updates).
+The program is a single file. It reads the sensors, and serves a dashboard to your own browser at `http://127.0.0.1:8642`. Nothing is sent anywhere, unless you set up [notifications](alerts.md#phone-and-chat) or [Home Assistant](home-assistant.md), [look for updates](drivers.md#look-for-updates), or connect an [AI model](assistant.md#what-leaves-the-pc) that runs elsewhere.
 
 [![The Overview page of the dashboard](assets/tutorial/overview.png)](assets/tutorial/overview.png)
 
@@ -26,6 +26,7 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
 | [Network](network.md) | See who uses the network or VPN, and spot weak spots, malware and break-ins |
 | [Health](health.md) | Find failing drives, causes of slowdowns, and what led to a crash |
+| [Assistant](assistant.md) | Ask about this PC in your own words, or connect it to Claude and other AI programs |
 | [Home Assistant](home-assistant.md) | Show this PC's sensors in your smart home |
 | [Alerts](alerts.md) | Get told here or on your phone when something is wrong |
 | Hardware | See what the machine is made of |

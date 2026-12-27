@@ -9,6 +9,9 @@
 | `src/drivers/` | Driver scan per system |
 | `src/network.rs`, `src/security.rs` | Connections, and the live checks |
 | `src/stress/` | Tests and the runner that queues, watches and saves them |
+| `src/ai/` | Tools for language models, the MCP server, and the assistant |
+| `skills/` | Recipes for models that use these tools |
+| `.claude/skills/` | Recipes for working on this repository with an AI program |
 | `src/export.rs` | File formats |
 | `src/server.rs` | Dashboard server and API |
 | `src/android.rs`, `android/` | Android app |

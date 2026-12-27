@@ -18,6 +18,7 @@ Without a command, `system-monitor` starts the dashboard. Add `--help` to any co
 | `bench <test>` | Run a test with different settings and compare |
 | `schedule [name]` | Run a schedule saved in the dashboard; without a name, list them |
 | `watch -- <program>` | Run another program and record the sensors meanwhile |
+| `mcp` | Offer the monitor to AI programs. `--install` sets one up, `--list` shows the tools. See [MCP server](assistant.md#mcp-server) |
 | `report <file>` | Save hardware, drivers and sensors as a web page |
 | `reports` | Compare saved runs. `--format` and `--output` choose where it goes |
 

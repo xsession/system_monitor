@@ -24,6 +24,7 @@
   </div>
   <div class="group right">
     <button id="system-report" title="Hardware, drivers and sensors in one web page">Save report</button>
+    <button id="ai" aria-pressed="false" title="Ask the assistant about this PC (Alt+A)">AI</button>
     <button id="theme" title="Switch between light and dark">Theme</button>
   </div>
 </header>
@@ -211,6 +212,32 @@
 
   <section id="hardware" class="page" hidden><div id="hardware-list"></div></section>
 </main>
+<aside id="chat" aria-label="Assistant" hidden>
+  <div class="bar"><h2>Assistant</h2><span id="chat-model" class="mono signal"></span><span class="spacer"></span>
+    <button id="chat-new" title="Forget this chat and begin a new one">New</button>
+    <button id="chat-setup" aria-pressed="false">Model</button>
+    <button id="chat-close" class="x" aria-label="Close the assistant">✕</button></div>
+  <div id="chat-log" role="log" tabindex="0" aria-label="Chat"></div>
+  <form id="chat-settings" hidden autocomplete="off">
+    <label class="field"><span>Model from</span><select name="provider"></select></label>
+    <p id="chat-where" class="muted"></p>
+    <div data-for="off ollama server" class="bar"><button type="button" id="ai-find">Find models on this PC</button></div>
+    <label class="field" data-for="ollama server"><span>Address</span><input name="url" inputmode="url" spellcheck="false"></label>
+    <label class="field" data-for="ollama server"><span>Model</span><input name="model" list="local-models" spellcheck="false"></label>
+    <datalist id="local-models"></datalist>
+    <label class="field" data-for="ollama server"><span>Context (tokens)</span><input name="context" type="number" min="4096" max="2000000" step="1024"></label>
+    <label class="field" data-for="server"><span>Key, if needed</span><input name="key" type="password" autocomplete="new-password"></label>
+    <label class="field" data-for="claude"><span>Model</span><input name="claude_model" list="claude-models" spellcheck="false"></label>
+    <datalist id="claude-models"></datalist>
+    <label class="field" data-for="claude"><span>Effort</span><select name="effort"><option value="low">Low: fast and cheap</option><option value="medium">Medium</option><option value="high">High: thorough</option></select></label>
+    <label class="field" data-for="claude"><span>API key</span><input name="claude_key" type="password" autocomplete="new-password"></label>
+    <p data-for="claude" class="note">Without a key, a sign-in made with <code>ant auth login</code> is used.</p>
+    <label class="wishes" data-for="ollama server claude"><span class="muted">What it should know or do</span><textarea name="instructions" rows="4" maxlength="4000" placeholder="Such as: This PC renders video at night. Answer in German."></textarea></label>
+    <div class="bar"><button id="ai-save" class="primary">Save and test</button><button type="button" id="ai-models" data-for="ollama server">List models</button><button type="button" id="ai-forget" data-for="server claude" class="danger">Delete saved keys</button></div>
+    <div id="chat-tested" role="status"></div>
+  </form>
+  <form id="chat-form"><textarea id="chat-text" rows="3" maxlength="20000" aria-label="Question" placeholder="Ask about this PC"></textarea><button id="chat-send" class="primary">Send</button></form>
+</aside>
 <footer id="status">
   <span id="connection" role="status"></span><span id="status-poll"></span><span id="status-log"></span>
   <span class="spacer"></span>
@@ -227,5 +254,6 @@
 <div id="tooltip" hidden></div>
 <script src="chart.js"></script>
 <script src="app.js"></script>
+<script src="assistant.js"></script>
 </body>
 </html>

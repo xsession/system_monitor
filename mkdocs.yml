@@ -60,7 +60,8 @@ nav:
       - 4. Find problems: tutorial/problems.md
       - 5. Get told: tutorial/alerts.md
       - 6. Watch the network: tutorial/network.md
-      - 7. Keep it running: tutorial/keep-running.md
+      - 7. Ask the assistant: tutorial/assistant.md
+      - 8. Keep it running: tutorial/keep-running.md
   - How it works:
       - theory/index.md
       - Measuring: theory/measuring.md
@@ -69,6 +70,7 @@ nav:
       - Tests: theory/tests.md
       - Health and drivers: theory/diagnosis.md
       - Network and security: theory/network.md
+      - Assistant: theory/assistant.md
       - Protecting the dashboard: theory/security.md
   - Guide:
       - Sensors: sensors.md
@@ -78,6 +80,7 @@ nav:
       - Network and security: network.md
       - Health: health.md
       - Alerts: alerts.md
+      - Assistant and MCP: assistant.md
       - Home Assistant: home-assistant.md
       - Android app: android.md
   - Reference:

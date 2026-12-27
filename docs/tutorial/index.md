@@ -10,7 +10,8 @@ Follow these steps once and you know the program. Each page is one session of 5 
 | [4. Find problems](problems.md) | Read the driver scan and the Health page, and fix what they find |
 | [5. Get told](alerts.md) | Make an alert and get it on your phone |
 | [6. Watch the network](network.md) | See who talks to whom, and try the security checks |
-| [7. Keep it running](keep-running.md) | Start it with the PC and open it on other devices |
+| [7. Ask the assistant](assistant.md) | Let a language model find out what is going on |
+| [8. Keep it running](keep-running.md) | Start it with the PC and open it on other devices |
 
 The pictures come from a laptop with two NVIDIA cards, running Linux. Your PC has other sensors, but the pages look the same on every system. Click a picture to see it full size.
 

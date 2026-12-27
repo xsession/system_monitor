@@ -46,7 +46,7 @@ Your browser opens the dashboard. Close the terminal window, or press Ctrl+C in 
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) 1.89 or newer.
+You need [Rust](https://rustup.rs) 1.94.1 or newer and a C compiler. Without the compiler, add `--no-default-features --features gpu-stress`, which leaves out [Claude](assistant.md#claude).
 
 ```sh
 git clone https://github.com/xsession/system_monitor
@@ -54,7 +54,7 @@ cd system_monitor
 cargo install --path .
 ```
 
-To leave out the GPU tests, which bring most of the dependencies, add `--no-default-features`.
+To leave out both Claude and the GPU tests, which bring most of the dependencies, add `--no-default-features`.
 
 ## Start with the PC
 

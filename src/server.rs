@@ -1,7 +1,7 @@
 //! The dashboard and its JSON API.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
@@ -14,6 +14,10 @@ use axum::routing::{delete, get, post};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::ai::assistant::Assistant;
+use crate::ai::llm::Change;
+use crate::ai::mcp;
+use crate::ai::tools::Bench;
 use crate::alerts::Rule;
 use crate::export::{self, Format, Table};
 use crate::hub::Hub;
@@ -26,8 +30,8 @@ struct App {
     runner: Arc<Runner>,
     token: Option<String>,
     local_only: bool,
-    drivers: Mutex<Option<Arc<crate::drivers::Report>>>,
-    info: std::sync::OnceLock<Value>,
+    bench: Arc<Bench>,
+    assistant: Arc<Assistant>,
 }
 
 type Shared = State<Arc<App>>;
@@ -91,13 +95,14 @@ pub async fn serve(
 }
 
 fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
+    let bench = Arc::new(Bench::new(hub.clone(), runner.clone()));
     let app = Arc::new(App {
+        assistant: Assistant::new(bench.clone()),
+        bench,
         hub,
         runner,
         token: options.token,
         local_only: options.address.is_loopback(),
-        drivers: Mutex::new(None),
-        info: Default::default(),
     });
     let file = |body: &'static [u8], mime: &'static str| {
         get(move || async move { ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], body) })
@@ -130,11 +135,23 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/api/reports", get(reports))
         .route("/api/reports/export", post(export_reports))
         .route("/api/reports/{id}", delete(delete_report).get(report))
+        .route("/api/ai", get(chat).delete(new_chat))
+        .route("/api/ai/send", post(send))
+        .route("/api/ai/stop", post(stop_answer))
+        .route("/api/ai/allow", post(allow))
+        .route("/api/ai/steps/{at}", get(step))
+        .route("/api/ai/settings", get(ai_settings).put(set_ai_settings))
+        .route("/api/ai/servers", get(model_servers))
+        .route("/api/ai/models", post(models))
+        .route("/api/ai/test", post(test_model))
+        .route("/api/ai/tool", post(tool))
+        .route("/mcp", post(mcp_message))
         .route("/metrics", get(metrics))
         .route_layer(middleware::from_fn_with_state(app.clone(), authorise));
     Router::new()
         .route("/", page(include_str!("../web/index.html"), "text/html; charset=utf-8"))
         .route("/app.js", page(include_str!("../web/app.js"), "text/javascript; charset=utf-8"))
+        .route("/assistant.js", page(include_str!("../web/assistant.js"), "text/javascript; charset=utf-8"))
         .route("/chart.js", page(include_str!("../web/chart.js"), "text/javascript; charset=utf-8"))
         .route("/style.css", page(include_str!("../web/style.css"), "text/css; charset=utf-8"))
         .route("/icon.svg", page(include_str!("../web/icon.svg"), "image/svg+xml"))
@@ -281,21 +298,97 @@ async fn export_history(State(app): Shared, Json(q): Json<ExportHistory>) -> Res
 }
 
 async fn info(State(app): Shared) -> Reply {
-    blocking(move || app.info.get_or_init(|| json!(crate::inventory::collect())).clone()).await.map(Json)
+    blocking(move || app.bench.hardware()).await.map(Json)
 }
 
 async fn drivers(State(app): Shared) -> Reply {
-    let known = app.drivers.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match known {
-        Some(r) => Ok(Json(serde_json::to_value(&*r)?)),
-        None => scan_drivers(State(app)).await,
-    }
+    Ok(Json(serde_json::to_value(&*blocking(move || app.bench.scan(false)).await?)?))
 }
 
 async fn scan_drivers(State(app): Shared) -> Reply {
-    let report = Arc::new(blocking(crate::drivers::scan).await?);
-    *app.drivers.lock().unwrap_or_else(|e| e.into_inner()) = Some(report.clone());
-    Ok(Json(serde_json::to_value(&*report)?))
+    Ok(Json(serde_json::to_value(&*blocking(move || app.bench.scan(true)).await?)?))
+}
+
+#[derive(Deserialize)]
+struct Since {
+    known: Option<u64>,
+}
+
+async fn chat(State(app): Shared, Query(since): Query<Since>) -> Json<Value> {
+    Json(app.assistant.view(since.known))
+}
+
+async fn new_chat(State(app): Shared) -> Reply {
+    app.assistant.clear();
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Question {
+    text: String,
+}
+
+async fn send(State(app): Shared, Json(q): Json<Question>) -> Reply {
+    blocking(move || app.assistant.send(&q.text)).await??;
+    Ok(Json(json!({})))
+}
+
+async fn stop_answer(State(app): Shared) -> Reply {
+    app.assistant.stop();
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Allow {
+    step: usize,
+    yes: bool,
+}
+
+async fn allow(State(app): Shared, Json(a): Json<Allow>) -> Reply {
+    app.assistant.allow(a.step, a.yes)?;
+    Ok(Json(json!({})))
+}
+
+async fn step(State(app): Shared, Path(at): Path<usize>) -> Reply {
+    Ok(Json(app.assistant.result(at)?))
+}
+
+async fn ai_settings(State(app): Shared) -> Json<Value> {
+    Json(app.assistant.settings())
+}
+
+async fn set_ai_settings(State(app): Shared, Json(c): Json<Change>) -> Reply {
+    Ok(Json(blocking(move || app.assistant.change(c)).await??))
+}
+
+async fn model_servers() -> Reply {
+    Ok(Json(json!(blocking(crate::ai::llm::find).await?)))
+}
+
+async fn models(State(app): Shared, Json(c): Json<Change>) -> Reply {
+    Ok(Json(json!(blocking(move || app.assistant.models(c)).await??)))
+}
+
+async fn test_model(State(app): Shared) -> Reply {
+    Ok(Json(blocking(move || app.assistant.test()).await??))
+}
+
+#[derive(Deserialize)]
+struct ToolCall {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+/// For the MCP server that runs beside this one.
+async fn tool(State(app): Shared, Json(t): Json<ToolCall>) -> Reply {
+    Ok(Json(blocking(move || app.bench.call(&t.name, &t.arguments, &|| false)).await??))
+}
+
+/// MCP over HTTP: one message in, its answer out.
+async fn mcp_message(State(app): Shared, Json(message): Json<Value>) -> Result<Response, Error> {
+    let answer = blocking(move || mcp::handle(&message, false, |n, a| app.bench.call(n, a, &|| false))).await?;
+    Ok(answer.map_or_else(|| StatusCode::ACCEPTED.into_response(), |a| Json(a).into_response()))
 }
 
 async fn alerts(State(app): Shared) -> Reply {
@@ -383,9 +476,8 @@ async fn set_tuning(State(app): Shared, Json(new): Json<Tuning>) -> Reply {
 
 /// The whole PC as one web page.
 async fn system_report(State(app): Shared) -> Result<Response, Error> {
-    let known = app.drivers.lock().unwrap_or_else(|e| e.into_inner()).clone();
     blocking(move || {
-        let drivers = known.unwrap_or_else(|| Arc::new(crate::drivers::scan()));
+        let drivers = app.bench.scan(false);
         let html = crate::report::system(&crate::inventory::collect(), &drivers, &app.hub.snapshot());
         Ok(attachment(html.into_bytes(), Format::Html, "system-report"))
     })
@@ -471,6 +563,25 @@ mod tests {
         assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[("host", "localhost.evil.example")]).await, 403);
         assert_eq!(status(app.clone(), "POST", "/api/stats/reset", &[local]).await, 403);
         assert_eq!(status(app, "POST", "/api/stats/reset", &[local, ("x-system-monitor", "1")]).await, 200);
+    }
+
+    #[tokio::test]
+    async fn speaks_mcp() {
+        let ask = |body: &'static str| async move {
+            let r = Request::post("/mcp").header("host", "localhost").header("x-system-monitor", "1");
+            let r = r.header("content-type", "application/json").body(Body::from(body)).unwrap();
+            let r = app("127.0.0.1", None).oneshot(r).await.unwrap();
+            let status = r.status().as_u16();
+            (status, String::from_utf8(axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap())
+        };
+        let (status, tools) = ask(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+        assert!(status == 200 && tools.contains("overview"));
+        assert_eq!(ask(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).await, (202, String::new()));
+        assert_eq!(status_of_get("/mcp").await, 405);
+    }
+
+    async fn status_of_get(path: &str) -> u16 {
+        status(app("127.0.0.1", None), "GET", path, &[("host", "localhost")]).await
     }
 
     #[tokio::test]
