@@ -1,0 +1,44 @@
+plugins {
+    id "com.android.application"
+}
+
+// The app always carries the version of the Rust core.
+def coreVersion = (file("../../Cargo.toml").text =~ /(?m)^version = "(\d+)\.(\d+)\.(\d+)"/)[0]
+def keystore = System.getenv("ANDROID_KEYSTORE")
+
+android {
+    namespace "io.github.xsession.systemmonitor"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "io.github.xsession.systemmonitor"
+        minSdk 29
+        targetSdk 36
+        versionName "${coreVersion[1]}.${coreVersion[2]}.${coreVersion[3]}"
+        versionCode coreVersion[1].toInteger() * 10000 + coreVersion[2].toInteger() * 100 + coreVersion[3].toInteger()
+    }
+
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Without a key of your own the APK still installs, but cannot update another build.
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

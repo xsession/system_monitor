@@ -1,0 +1,299 @@
+//! What the operating system reports on every platform.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, Networks, ProcessRefreshKind, ProcessesToUpdate};
+
+use super::{Poll, ProcessInfo, Provider};
+use crate::model::{Category, Kind, Reading};
+
+pub struct System {
+    sys: sysinfo::System,
+    networks: Networks,
+    disks: Disks,
+    last: Instant,
+    last_processes: Option<Instant>,
+    last_disks: Instant,
+}
+
+impl System {
+    pub fn new() -> Result<Self> {
+        let mut sys = sysinfo::System::new()?;
+        sys.refresh_cpu_all();
+        // The first load figure needs two samples.
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+        Ok(Self {
+            sys,
+            networks: Networks::new_with_refreshed_list()?,
+            disks: Disks::new_with_refreshed_list()?,
+            last: Instant::now(),
+            last_processes: None,
+            last_disks: Instant::now(),
+        })
+    }
+
+    fn cpu(&mut self, out: &mut Poll) {
+        self.sys.refresh_cpu_specifics(CpuRefreshKind::everything());
+        let cpus = self.sys.cpus();
+        let Some(first) = cpus.first() else { return };
+        let brand = first.brand().trim();
+        let device = if brand.is_empty() { "CPU".to_string() } else { brand.to_string() };
+        let mut add = |id: String, name: String, kind, value| {
+            out.readings.push(Reading::new(id, device.clone(), name, Category::Cpu, kind, value));
+        };
+        // Android hides the load counters from apps; without them it would read as 0 %.
+        let load_known = !cfg!(target_os = "android") || std::fs::read("/proc/stat").is_ok();
+        if load_known {
+            add("cpu/load".into(), "Total load".into(), Kind::Load, self.sys.global_cpu_usage() as f64);
+        }
+        let clocks: Vec<f64> = cpus.iter().map(|c| c.frequency() as f64).filter(|f| *f > 0.0).collect();
+        if !clocks.is_empty() {
+            let average = clocks.iter().sum::<f64>() / clocks.len() as f64;
+            add("cpu/clock".into(), "Average clock".into(), Kind::Clock, average);
+        }
+        for (i, c) in cpus.iter().enumerate().filter(|_| load_known) {
+            add(format!("cpu/{i}/load"), format!("Thread {i} load"), Kind::Load, c.usage() as f64);
+        }
+        for (i, c) in cpus.iter().enumerate().filter(|(_, c)| c.frequency() > 0) {
+            add(format!("cpu/{i}/clock"), format!("Thread {i} clock"), Kind::Clock, c.frequency() as f64);
+        }
+        if !cfg!(windows)
+            && let Ok(avg) = sysinfo::System::load_average()
+        {
+            add("cpu/loadavg".into(), "Load average (1 min)".into(), Kind::Count, avg.one);
+        }
+        if let Ok(up) = sysinfo::System::uptime() {
+            add("system/uptime".into(), "Uptime".into(), Kind::Duration, up as f64);
+        }
+    }
+
+    fn memory(&mut self, out: &mut Poll) {
+        self.sys.refresh_memory();
+        let mut add = |id: &str, name: &str, kind, value: f64| {
+            out.readings.push(Reading::new(id, "Memory", name, Category::Memory, kind, value));
+        };
+        let total = self.sys.total_memory() as f64;
+        if total > 0.0 {
+            let available = self.sys.available_memory() as f64;
+            add("memory/used-percent", "In use", Kind::Level, (total - available) / total * 100.0);
+            add("memory/used", "Used", Kind::Data, total - available);
+            add("memory/available", "Available", Kind::Data, available);
+            add("memory/total", "Installed", Kind::Data, total);
+        }
+        let swap = self.sys.total_swap() as f64;
+        if swap > 0.0 {
+            let used = self.sys.used_swap() as f64;
+            add("memory/swap-percent", "Swap in use", Kind::Level, used / swap * 100.0);
+            add("memory/swap-used", "Swap used", Kind::Data, used);
+        }
+    }
+
+    fn network(&mut self, seconds: f64, out: &mut Poll) {
+        self.networks.refresh(true);
+        let mut names: Vec<_> = self.networks.keys().cloned().collect();
+        names.sort();
+        for name in names {
+            let n = &self.networks[&name];
+            let name = name.to_string_lossy().into_owned();
+            let loopback = name == "lo" || name == "lo0" || name.contains("Loopback");
+            if loopback || name.starts_with("veth") || n.total_received() + n.total_transmitted() == 0 {
+                continue;
+            }
+            let mut add = |key: &str, label: &str, kind, value: f64| {
+                let id = format!("net/{name}/{key}");
+                out.readings.push(Reading::new(id, name.clone(), label, Category::Network, kind, value));
+            };
+            add("down", "Download", Kind::Throughput, n.received() as f64 / seconds);
+            add("up", "Upload", Kind::Throughput, n.transmitted() as f64 / seconds);
+            add("down-total", "Downloaded", Kind::Data, n.total_received() as f64);
+            add("up-total", "Uploaded", Kind::Data, n.total_transmitted() as f64);
+            let errors = n.total_errors_on_received() + n.total_errors_on_transmitted();
+            add("errors", "Errors", Kind::Count, errors as f64);
+        }
+    }
+
+    fn disks(&mut self, seconds: f64, out: &mut Poll) {
+        // Free space changes slowly; throughput needs every poll. Linux has its
+        // own, more detailed source for throughput.
+        let io = !cfg!(target_os = "linux");
+        if self.last_disks.elapsed() > Duration::from_secs(10) {
+            self.last_disks = Instant::now();
+            self.disks.refresh(true);
+        } else if io {
+            self.disks.refresh_specifics(false, DiskRefreshKind::nothing().with_io_usage());
+        }
+        let mut seen = HashSet::new();
+        for d in self.disks.iter() {
+            let fs = d.file_system().to_string_lossy().to_lowercase();
+            let total = d.total_space() as f64;
+            let virtual_fs = matches!(fs.as_str(), "squashfs" | "overlay" | "tmpfs" | "iso9660" | "efivarfs");
+            if virtual_fs || total <= 0.0 || !seen.insert(d.name().to_os_string()) {
+                continue;
+            }
+            let mount = d.mount_point().to_string_lossy().into_owned();
+            let used = total - d.available_space() as f64;
+            let mut add = |key: &str, label: &str, kind, value: f64| {
+                let id = format!("disk{mount}/{key}");
+                out.readings.push(Reading::new(id, format!("Volume {mount}"), label, Category::Storage, kind, value));
+            };
+            add("used-percent", "Space in use", Kind::Level, used / total * 100.0);
+            add("free", "Free", Kind::Data, total - used);
+            if io {
+                let usage = d.usage();
+                add("read", "Read", Kind::Throughput, usage.read_bytes as f64 / seconds);
+                add("write", "Write", Kind::Throughput, usage.written_bytes as f64 / seconds);
+            }
+        }
+    }
+
+    fn processes(&mut self, out: &mut Poll) {
+        if self.last_processes.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
+            return;
+        }
+        self.last_processes = Some(Instant::now());
+        let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks();
+        self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+        let threads = self.sys.cpus().len().max(1) as f32;
+        let mut list: Vec<_> = self
+            .sys
+            .processes()
+            .values()
+            .filter(|p| p.thread_kind().is_none())
+            .map(|p| ProcessInfo {
+                pid: p.pid().as_u32(),
+                name: p.name().to_string_lossy().into_owned(),
+                cpu: p.cpu_usage() / threads,
+                memory: p.memory(),
+            })
+            .collect();
+        // Keep the busiest and the largest.
+        let mut keep: HashSet<u32> = HashSet::new();
+        list.sort_by_key(|p| std::cmp::Reverse(p.memory));
+        keep.extend(list.iter().take(30).map(|p| p.pid));
+        list.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
+        keep.extend(list.iter().take(30).map(|p| p.pid));
+        list.retain(|p| keep.contains(&p.pid));
+        out.processes = Some(list);
+    }
+}
+
+impl Provider for System {
+    fn poll(&mut self, out: &mut Poll) {
+        let seconds = self.last.elapsed().as_secs_f64().max(0.001);
+        self.last = Instant::now();
+        self.cpu(out);
+        self.memory(out);
+        self.network(seconds, out);
+        self.disks(seconds, out);
+        self.processes(out);
+    }
+}
+
+/// Temperatures from the OS where there is no richer source (macOS, Windows ACPI).
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[derive(Default)]
+pub struct Components {
+    list: Option<sysinfo::Components>,
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+impl Provider for Components {
+    fn poll(&mut self, out: &mut Poll) {
+        if self.list.is_none() {
+            self.list = sysinfo::Components::new_with_refreshed_list().ok();
+        }
+        let Some(list) = &mut self.list else { return };
+        list.refresh(false);
+        let mut found = false;
+        for c in list.iter() {
+            let Some(t) = c.temperature().filter(|t| *t > 0.0 && *t < 150.0) else { continue };
+            found = true;
+            let label = c.label().trim();
+            let lower = label.to_lowercase();
+            let category = if lower.contains("gpu") {
+                Category::Gpu
+            } else if lower.contains("cpu") || lower.contains("tdie") || lower.contains("acc") {
+                Category::Cpu
+            } else if lower.contains("nand") || lower.contains("ssd") {
+                Category::Storage
+            } else if lower.contains("battery") || lower.contains("gas gauge") {
+                Category::Battery
+            } else {
+                Category::Board
+            };
+            let id = format!("component/{}", c.id().unwrap_or(label));
+            out.readings.push(
+                Reading::new(id, "Temperatures", label, category, Kind::Temperature, t as f64)
+                    .limit(c.critical().map(f64::from)),
+            );
+        }
+        if cfg!(windows) && !found {
+            out.notes.push(
+                "Windows does not expose motherboard and CPU temperatures by itself. Run LibreHardwareMonitor \
+                 with its web server turned on and they appear here."
+                    .into(),
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+#[derive(Default)]
+pub struct Battery {
+    manager: Option<starship_battery::Manager>,
+    failed: bool,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Provider for Battery {
+    fn poll(&mut self, out: &mut Poll) {
+        use starship_battery::units::electric_potential::volt;
+        use starship_battery::units::energy::watt_hour;
+        use starship_battery::units::power::watt;
+        use starship_battery::units::ratio::percent;
+        use starship_battery::units::thermodynamic_temperature::degree_celsius;
+        use starship_battery::units::time::second;
+
+        if self.failed {
+            return;
+        }
+        if self.manager.is_none() {
+            self.manager = starship_battery::Manager::new().ok();
+        }
+        let Some(batteries) = self.manager.as_ref().and_then(|m| m.batteries().ok()) else {
+            self.failed = true;
+            return;
+        };
+        for (i, b) in batteries.flatten().enumerate() {
+            let device = match (b.vendor(), b.model()) {
+                (Some(v), Some(m)) => format!("Battery {} {}", v.trim(), m.trim()),
+                (_, Some(m)) => format!("Battery {}", m.trim()),
+                _ => format!("Battery {i}"),
+            };
+            let mut add = |key: &str, name: &str, kind, value: f64| {
+                let id = format!("battery/{i}/{key}");
+                out.readings.push(Reading::new(id, device.clone(), name, Category::Battery, kind, value));
+            };
+            add("charge", "Charge", Kind::Level, b.state_of_charge().get::<percent>() as f64);
+            add("health", "Health", Kind::Level, b.state_of_health().get::<percent>() as f64);
+            add("voltage", "Voltage", Kind::Voltage, b.voltage().get::<volt>() as f64);
+            add("rate", &format!("Power ({})", b.state()), Kind::Power, b.energy_rate().get::<watt>() as f64);
+            add("energy", "Energy", Kind::Energy, b.energy().get::<watt_hour>() as f64);
+            add("full", "Energy when full", Kind::Energy, b.energy_full().get::<watt_hour>() as f64);
+            if let Some(t) = b.temperature() {
+                add("temperature", "Temperature", Kind::Temperature, t.get::<degree_celsius>() as f64);
+            }
+            if let Some(c) = b.cycle_count().filter(|c| *c > 0) {
+                add("cycles", "Charge cycles", Kind::Count, c as f64);
+            }
+            if let Some(t) = b.time_to_empty() {
+                add("empty", "Time to empty", Kind::Duration, t.get::<second>() as f64);
+            }
+            if let Some(t) = b.time_to_full() {
+                add("to-full", "Time to full", Kind::Duration, t.get::<second>() as f64);
+            }
+        }
+    }
+}

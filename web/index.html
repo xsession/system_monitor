@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>System Monitor</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <img src="icon.svg" alt="" width="26" height="26">
+  <h1>System Monitor</h1>
+  <nav id="tabs" aria-label="Pages"></nav>
+  <span id="connection" role="status"></span>
+  <button id="theme" class="quiet" title="Switch between light and dark">Theme</button>
+</header>
+<div id="banner" role="alert" hidden></div>
+<main>
+  <section id="overview">
+    <div id="tiles" class="tiles"></div>
+    <div class="columns">
+      <div class="card"><h2>CPU threads</h2><div id="threads" class="threads"></div></div>
+      <div class="card"><h2>Busiest programs</h2><div class="scroll"><table id="processes"></table></div></div>
+    </div>
+    <div id="notes"></div>
+  </section>
+
+  <section id="sensors" hidden>
+    <div class="bar">
+      <input id="filter" type="search" placeholder="Search sensors" aria-label="Search sensors">
+      <select id="category" aria-label="Category"></select>
+      <button id="reset">Reset min, max and average</button>
+      <button id="log">Start logging</button>
+      <span id="log-status" class="muted"></span>
+    </div>
+    <p class="muted">Tick sensors to plot them on the Graphs page.</p>
+    <div class="scroll card"><table id="sensor-table"></table></div>
+  </section>
+
+  <section id="graphs" hidden>
+    <div class="bar">
+      <select id="range" aria-label="Time range">
+        <option value="60">Last minute</option>
+        <option value="300" selected>Last 5 minutes</option>
+        <option value="900">Last 15 minutes</option>
+        <option value="3600">Last hour</option>
+        <option value="86400">Everything recorded</option>
+      </select>
+      <select id="add-sensor" aria-label="Add a sensor"></select>
+      <button id="clear-graphs" class="quiet">Clear</button>
+      <span class="spacer"></span>
+      <select id="export-scope" aria-label="Sensors to export">
+        <option value="plotted">Plotted sensors</option>
+        <option value="all">All sensors</option>
+      </select>
+      <select id="export-format" aria-label="File format"></select>
+      <button id="export">Export data</button>
+    </div>
+    <div id="chips" class="chips"></div>
+    <div id="charts"></div>
+  </section>
+
+  <section id="benchmarks" hidden>
+    <div class="columns wide-left">
+      <form id="test-form" class="card">
+        <h2>Set up a run</h2>
+        <div class="fields">
+          <label>Test
+            <select name="test">
+              <option value="cpu">CPU</option>
+              <option value="memory">Memory</option>
+              <option value="gpu">GPU</option>
+              <option value="vram">GPU memory</option>
+              <option value="power">CPU and GPU together</option>
+            </select></label>
+          <label>Seconds per run <input name="seconds" type="number" min="3" max="86400" value="30" required></label>
+          <label data-for="cpu memory power">Threads <input name="threads" placeholder="all" inputmode="numeric" pattern="[0-9, ]*">
+            <small>Several values, such as 1, 4, 8, make one run each.</small></label>
+          <fieldset data-for="cpu power" id="simd"><legend>Instruction sets</legend></fieldset>
+          <label data-for="memory vram">Memory, MiB <input name="memory" placeholder="automatic" inputmode="numeric" pattern="[0-9, ]*">
+            <small>Several values make one run each.</small></label>
+          <fieldset data-for="gpu vram power" id="gpus"><legend>GPUs</legend></fieldset>
+          <label data-for="cpu memory power">CPU limit, °C <input name="cpu_limit" type="number" min="40" max="110" value="95" required></label>
+          <label data-for="gpu vram power">GPU limit, °C <input name="gpu_limit" type="number" min="40" max="110" value="88" required></label>
+          <label>Pause between runs, s <input name="pause" type="number" min="0" max="600" value="10" required></label>
+          <label class="check"><input name="keep_going" type="checkbox"> Keep going after a wrong result</label>
+        </div>
+        <p id="plan" class="muted"></p>
+        <button class="primary">Start</button>
+        <p class="muted">Tests load the hardware fully. A run stops by itself when a temperature limit is reached. Save your work first on a PC you do not trust yet.</p>
+      </form>
+      <div class="card"><h2>Now running</h2><div id="running"></div></div>
+    </div>
+    <div class="card">
+      <h2>Compare runs</h2>
+      <div class="bar">
+        <button id="select-all" class="quiet">Select all</button>
+        <button id="select-none" class="quiet">Select none</button>
+        <span class="spacer"></span>
+        <select id="report-format" aria-label="File format"></select>
+        <button id="export-reports">Export selected</button>
+        <button id="delete-reports" class="quiet">Delete selected</button>
+      </div>
+      <div id="comparison"></div>
+      <div class="scroll"><table id="reports"></table></div>
+    </div>
+  </section>
+
+  <section id="drivers" hidden>
+    <div class="bar">
+      <button id="scan">Scan again</button>
+      <label class="check"><input id="only-problems" type="checkbox"> Only what needs attention</label>
+      <span id="driver-summary" class="muted"></span>
+    </div>
+    <div id="findings"></div>
+    <div class="scroll card"><table id="driver-table"></table></div>
+  </section>
+
+  <section id="alerts" hidden>
+    <div class="card">
+      <h2>Rules</h2>
+      <div class="scroll"><table id="rules"></table></div>
+      <form id="rule-form" class="bar">
+        <select name="sensor" aria-label="Sensor" required></select>
+        <select name="op" aria-label="Condition"><option value="above">goes above</option><option value="below">drops below</option></select>
+        <input name="threshold" type="number" step="any" placeholder="Value" aria-label="Threshold" required>
+        <label>for <input name="hold" type="number" min="0" max="86400" value="10" aria-label="Seconds" required> s</label>
+        <button>Add rule</button>
+      </form>
+    </div>
+    <div class="card"><h2>History</h2><div id="events"></div></div>
+  </section>
+
+  <section id="hardware" hidden><div id="hardware-list" class="tiles"></div></section>
+</main>
+<dialog id="token-dialog">
+  <form method="dialog">
+    <h2>Enter the access token</h2>
+    <p>This monitor was started with a token.</p>
+    <input id="token" type="password" autocomplete="off" aria-label="Token">
+    <button class="primary">Continue</button>
+  </form>
+</dialog>
+<div id="tooltip" hidden></div>
+<script src="chart.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

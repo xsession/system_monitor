@@ -1,0 +1,388 @@
+//! The dashboard and its JSON API.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use axum::Router;
+use axum::extract::{Json, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::alerts::Rule;
+use crate::export::{self, Format, Table};
+use crate::hub::Hub;
+use crate::stress::{self, Runner};
+
+struct App {
+    hub: Arc<Hub>,
+    runner: Arc<Runner>,
+    token: Option<String>,
+    local_only: bool,
+    drivers: Mutex<Option<Arc<crate::drivers::Report>>>,
+    info: std::sync::OnceLock<Value>,
+}
+
+type Shared = State<Arc<App>>;
+
+/// Any failure the user can act on becomes a 400 with a readable message.
+struct Error(anyhow::Error);
+
+impl<E: Into<anyhow::Error>> From<E> for Error {
+    fn from(e: E) -> Self {
+        Self(e.into())
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("{:#}", self.0) }))).into_response()
+    }
+}
+
+type Reply = Result<Json<Value>, Error>;
+
+/// Run slow or blocking work off the async threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    Ok(tokio::task::spawn_blocking(f).await?)
+}
+
+pub struct Options {
+    pub address: IpAddr,
+    pub port: u16,
+    pub token: Option<String>,
+}
+
+impl Options {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.address.is_loopback() || self.token.as_ref().is_some_and(|t| t.len() >= 8),
+            "listening on the network needs --token with at least 8 characters, so that not everyone nearby can control this PC"
+        );
+        Ok(())
+    }
+}
+
+/// Serve until `stop` completes. `ready` receives the address in use.
+pub async fn serve(
+    hub: Arc<Hub>,
+    options: Options,
+    ready: impl FnOnce(SocketAddr),
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    options.validate()?;
+    let address = SocketAddr::new(options.address, options.port);
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .with_context(|| format!("could not listen on {address}; is System Monitor already running?"))?;
+    let runner = Runner::new(hub.clone());
+    let app = router(hub, runner.clone(), options);
+    ready(listener.local_addr()?);
+    axum::serve(listener, app).with_graceful_shutdown(stop).await?;
+    runner.cancel();
+    Ok(())
+}
+
+fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
+    let app = Arc::new(App {
+        hub,
+        runner,
+        token: options.token,
+        local_only: options.address.is_loopback(),
+        drivers: Mutex::new(None),
+        info: Default::default(),
+    });
+    let page = |body: &'static str, mime: &'static str| {
+        get(move || async move { ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], body) })
+    };
+    let api = Router::new()
+        .route("/api/snapshot", get(snapshot))
+        .route("/api/history", post(history))
+        .route("/api/export", post(export_history))
+        .route("/api/info", get(info))
+        .route("/api/drivers", get(drivers))
+        .route("/api/drivers/scan", post(scan_drivers))
+        .route("/api/alerts", get(alerts).put(set_alerts))
+        .route("/api/log/start", post(start_log))
+        .route("/api/log/stop", post(stop_log))
+        .route("/api/stats/reset", post(reset))
+        .route("/api/tests", get(tests))
+        .route("/api/tests/start", post(start_tests))
+        .route("/api/tests/stop", post(stop_tests))
+        .route("/api/reports", get(reports))
+        .route("/api/reports/export", post(export_reports))
+        .route("/api/reports/{id}", delete(delete_report))
+        .route("/metrics", get(metrics))
+        .route_layer(middleware::from_fn_with_state(app.clone(), authorise));
+    Router::new()
+        .route("/", page(include_str!("../web/index.html"), "text/html; charset=utf-8"))
+        .route("/app.js", page(include_str!("../web/app.js"), "text/javascript; charset=utf-8"))
+        .route("/chart.js", page(include_str!("../web/chart.js"), "text/javascript; charset=utf-8"))
+        .route("/style.css", page(include_str!("../web/style.css"), "text/css; charset=utf-8"))
+        .route("/icon.svg", page(include_str!("../web/icon.svg"), "image/svg+xml"))
+        .merge(api)
+        .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .with_state(app)
+}
+
+fn host_is_local(headers: &HeaderMap) -> bool {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "::1")
+}
+
+/// Keep web pages from reaching the monitor through the user's browser.
+async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
+    // A foreign host name on a loopback server means DNS rebinding.
+    if app.local_only && !host_is_local(request.headers()) {
+        return (StatusCode::FORBIDDEN, "unexpected host name").into_response();
+    }
+    // Browsers only let other sites send this header after asking, and we never agree.
+    let changes = !matches!(*request.method(), Method::GET | Method::HEAD);
+    if changes && !request.headers().contains_key("x-system-monitor") {
+        return (StatusCode::FORBIDDEN, "missing X-System-Monitor header").into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'"),
+    );
+    response
+}
+
+async fn authorise(State(app): Shared, request: Request, next: Next) -> Response {
+    if let Some(token) = &app.token {
+        let given = request.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok());
+        let given = given.and_then(|h| h.strip_prefix("Bearer ")).unwrap_or("");
+        // Compare every byte, so timing says nothing about the token.
+        let same = given.len() == token.len() && given.bytes().zip(token.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0;
+        if !same {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "wrong or missing token" }))).into_response();
+        }
+    }
+    next.run(request).await
+}
+
+async fn snapshot(State(app): Shared) -> Reply {
+    let mut v = serde_json::to_value(app.hub.snapshot())?;
+    v["test"] = serde_json::to_value(app.runner.progress())?;
+    v["version"] = json!(env!("CARGO_PKG_VERSION"));
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct Selection {
+    #[serde(default)]
+    ids: Vec<String>,
+    seconds: u64,
+}
+
+async fn history(State(app): Shared, Json(q): Json<Selection>) -> Reply {
+    Ok(Json(serde_json::to_value(app.hub.history(&q.ids, q.seconds))?))
+}
+
+fn download(table: Table, format: Format, name: &str) -> Result<Response, Error> {
+    let file = format!("{name}-{}.{}", chrono::Local::now().format("%Y%m%d-%H%M%S"), format.extension());
+    let headers = [
+        (header::CONTENT_TYPE, format.mime().to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{file}\"")),
+    ];
+    Ok((headers, table.write(format)?).into_response())
+}
+
+#[derive(Deserialize)]
+struct ExportHistory {
+    ids: Vec<String>,
+    seconds: u64,
+    format: Format,
+}
+
+async fn export_history(State(app): Shared, Json(q): Json<ExportHistory>) -> Result<Response, Error> {
+    blocking(move || download(export::history(&app.hub, &q.ids, q.seconds)?, q.format, "sensors")).await?
+}
+
+async fn info(State(app): Shared) -> Reply {
+    blocking(move || app.info.get_or_init(|| json!(crate::inventory::collect())).clone()).await.map(Json)
+}
+
+async fn drivers(State(app): Shared) -> Reply {
+    let known = app.drivers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match known {
+        Some(r) => Ok(Json(serde_json::to_value(&*r)?)),
+        None => scan_drivers(State(app)).await,
+    }
+}
+
+async fn scan_drivers(State(app): Shared) -> Reply {
+    let report = Arc::new(blocking(crate::drivers::scan).await?);
+    *app.drivers.lock().unwrap_or_else(|e| e.into_inner()) = Some(report.clone());
+    Ok(Json(serde_json::to_value(&*report)?))
+}
+
+async fn alerts(State(app): Shared) -> Reply {
+    let (rules, events) = app.hub.alert_rules();
+    Ok(Json(json!({ "rules": rules, "events": events })))
+}
+
+async fn set_alerts(State(app): Shared, Json(rules): Json<Vec<Rule>>) -> Reply {
+    app.hub.set_alert_rules(rules)?;
+    Ok(Json(json!({})))
+}
+
+async fn start_log(State(app): Shared) -> Reply {
+    Ok(Json(json!({ "path": app.hub.start_log(None)? })))
+}
+
+async fn stop_log(State(app): Shared) -> Reply {
+    Ok(Json(serde_json::to_value(app.hub.stop_log())?))
+}
+
+async fn reset(State(app): Shared) -> Reply {
+    app.hub.reset_stats();
+    Ok(Json(json!({})))
+}
+
+/// What can be tested here, and how the latest batch went.
+async fn tests(State(app): Shared) -> Reply {
+    let gpus = blocking(stress::gpus).await?;
+    Ok(Json(json!({
+        "gpus": gpus,
+        "threads": std::thread::available_parallelism().map_or(1, |n| n.get()),
+        "simd": stress::cpu::instruction_sets(),
+        "latest": app.runner.latest(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct StartTests {
+    runs: Vec<stress::Config>,
+    #[serde(default)]
+    pause: u64,
+}
+
+async fn start_tests(State(app): Shared, Json(q): Json<StartTests>) -> Reply {
+    app.runner.start(q.runs, Duration::from_secs(q.pause.min(600)))?;
+    Ok(Json(json!({})))
+}
+
+async fn stop_tests(State(app): Shared) -> Reply {
+    app.runner.cancel();
+    Ok(Json(json!({})))
+}
+
+async fn reports(State(app): Shared) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || app.runner.saved()).await?)?))
+}
+
+#[derive(Deserialize)]
+struct ExportReports {
+    ids: Vec<String>,
+    format: Format,
+}
+
+async fn export_reports(State(app): Shared, Json(q): Json<ExportReports>) -> Result<Response, Error> {
+    blocking(move || {
+        let mut chosen = app.runner.saved();
+        chosen.retain(|r| q.ids.contains(&r.id));
+        if q.format == Format::Json {
+            // The full reports say more than the table does.
+            let headers = [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CONTENT_DISPOSITION, "attachment; filename=\"benchmarks.json\""),
+            ];
+            return Ok((headers, serde_json::to_vec_pretty(&chosen)?).into_response());
+        }
+        download(export::comparison(&chosen), q.format, "benchmarks")
+    })
+    .await?
+}
+
+async fn delete_report(State(app): Shared, Path(id): Path<String>) -> Reply {
+    app.runner.delete(&id)?;
+    Ok(Json(json!({})))
+}
+
+/// Prometheus text format.
+async fn metrics(State(app): Shared) -> Response {
+    let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
+    let mut out = String::from(
+        "# HELP system_monitor_sensor Current sensor value, in the unit given by the label.\n# TYPE system_monitor_sensor gauge\n",
+    );
+    for r in app.hub.current().1 {
+        let kind = serde_json::to_value(r.kind).ok().and_then(|k| k.as_str().map(String::from)).unwrap_or_default();
+        out.push_str(&format!(
+            "system_monitor_sensor{{id=\"{}\",device=\"{}\",name=\"{}\",kind=\"{kind}\",unit=\"{}\"}} {}\n",
+            escape(&r.id),
+            escape(&r.device),
+            escape(&r.name),
+            r.kind.unit(),
+            r.value
+        ));
+    }
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    fn app(address: &str, token: Option<&str>) -> Router {
+        let hub = Hub::new(crate::config::Config {
+            data_dir: std::env::temp_dir().join("system-monitor-none"),
+            ..Default::default()
+        });
+        let options = Options { address: address.parse().unwrap(), port: 0, token: token.map(String::from) };
+        options.validate().unwrap();
+        router(hub.clone(), Runner::new(hub), options)
+    }
+
+    async fn status(app: Router, method: &str, path: &str, headers: &[(&str, &str)]) -> u16 {
+        let mut r = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            r = r.header(*k, *v);
+        }
+        app.oneshot(r.body(Body::empty()).unwrap()).await.unwrap().status().as_u16()
+    }
+
+    #[tokio::test]
+    async fn other_sites_cannot_reach_a_local_monitor() {
+        let app = app("127.0.0.1", None);
+        let local = ("host", "localhost:8642");
+        assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[local]).await, 200);
+        assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[("host", "[::1]:8642")]).await, 200);
+        assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[("host", "evil.example")]).await, 403);
+        assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[("host", "localhost.evil.example")]).await, 403);
+        assert_eq!(status(app.clone(), "POST", "/api/stats/reset", &[local]).await, 403);
+        assert_eq!(status(app, "POST", "/api/stats/reset", &[local, ("x-system-monitor", "1")]).await, 200);
+    }
+
+    #[tokio::test]
+    async fn network_access_needs_the_token() {
+        let exposed = |token: Option<&str>| Options {
+            address: "0.0.0.0".parse().unwrap(),
+            port: 0,
+            token: token.map(String::from),
+        };
+        assert!(exposed(None).validate().is_err());
+        assert!(exposed(Some("short")).validate().is_err());
+        let app = app("0.0.0.0", Some("long-enough"));
+        let host = ("host", "pc.lan");
+        assert_eq!(status(app.clone(), "GET", "/", &[host]).await, 200);
+        assert_eq!(status(app.clone(), "GET", "/metrics", &[host]).await, 401);
+        assert_eq!(status(app.clone(), "GET", "/metrics", &[host, ("authorization", "Bearer long-enougH")]).await, 401);
+        assert_eq!(status(app, "GET", "/metrics", &[host, ("authorization", "Bearer long-enough")]).await, 200);
+    }
+}

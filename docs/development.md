@@ -1,0 +1,44 @@
+# Development
+
+## Layout
+
+| Path | Content |
+| --- | --- |
+| `src/providers/` | Sensor sources, one file each |
+| `src/hub.rs` | Polls the sources, keeps statistics and history |
+| `src/drivers/` | Driver scan per system |
+| `src/stress/` | Tests and the runner that queues, watches and saves them |
+| `src/export.rs` | File formats |
+| `src/server.rs` | Dashboard server and API |
+| `src/android.rs`, `android/` | Android app |
+| `web/` | Dashboard, plain JavaScript without a build step |
+| `packaging/` | Installer files |
+
+To add a sensor source, implement `Provider` and register it in `src/providers/mod.rs`. Keep sensor ids stable, because alerts and saved graphs refer to them. Wrap anything that may take longer than a few milliseconds in `Background`.
+
+## Check your changes
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The dashboard is compiled into the program, so rebuild after editing `web/`.
+
+## Android
+
+You need the Android SDK and NDK, JDK 17, Gradle and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk).
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo ndk -t arm64-v8a -t x86_64 --platform 29 -o android/app/src/main/jniLibs build --release --lib
+cd android && gradle assembleRelease
+```
+
+## Documentation
+
+```sh
+pip install -r docs/requirements.txt
+mkdocs serve
+```

@@ -1,0 +1,34 @@
+# System Monitor
+
+System Monitor shows what your computer's hardware is doing, checks its drivers, tests its stability and compares benchmarks. It runs on Windows, Linux, macOS and Android.
+
+The program is a single file. It reads the sensors, and serves a dashboard to your own browser at `http://127.0.0.1:8642`. Nothing is sent anywhere.
+
+## What it does
+
+| Page | Use it to |
+| --- | --- |
+| Overview | See the most important values at a glance |
+| [Sensors](sensors.md) | Browse every reading with its lowest, highest and average value |
+| [Graphs](graphs.md) | Plot sensors over time and export the data |
+| [Tests & benchmarks](benchmarks.md) | Check stability and compare settings |
+| [Drivers](drivers.md) | Find devices with missing or failing drivers |
+| [Alerts](alerts.md) | Get told when a value crosses a threshold |
+| Hardware | See what the machine is made of |
+
+## What works where
+
+| | Windows | Linux | macOS | Android |
+| --- | --- | --- | --- | --- |
+| CPU load and clocks | Yes | Yes | Yes | Clocks only |
+| CPU temperature | With [LibreHardwareMonitor](sensors.md#windows) | Yes | Yes | No |
+| Fans and voltages | With LibreHardwareMonitor | Yes | No | No |
+| CPU power | With LibreHardwareMonitor | As root | No | No |
+| NVIDIA GPUs | Yes | Yes | No | No |
+| AMD GPUs | With LibreHardwareMonitor | Yes | No | No |
+| Drive health (SMART) | With smartctl | With smartctl, as root | With smartctl | No |
+| Battery | Yes | Yes | Yes | Yes |
+| CPU, memory and GPU tests | Yes | Yes | Yes | Yes |
+| Driver scan | Yes | Yes | Extensions only | No |
+
+Next: [install it](install.md).

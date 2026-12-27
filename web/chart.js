@@ -1,0 +1,235 @@
+"use strict";
+// Small SVG charts: time series with a crosshair, sparklines and bar rows.
+
+const SVG = "http://www.w3.org/2000/svg";
+
+function svg(name, attributes = {}, ...children) {
+  const e = document.createElementNS(SVG, name);
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v);
+  e.append(...children);
+  return e;
+}
+
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/** Round tick values covering [min, max]. */
+function ticks(min, max, count = 5, binary = false) {
+  if (!(max > min)) max = min + 1;
+  const raw = (max - min) / count;
+  // Bytes read best in powers of 1024.
+  const unit = binary ? 1024 ** Math.max(0, Math.floor(Math.log(raw) / Math.log(1024))) : 1;
+  const power = 10 ** Math.floor(Math.log10(raw / unit));
+  const step = unit * power * [1, 2, 5, 10].find((m) => m * power * unit >= raw * 0.999);
+  const out = [];
+  for (let i = Math.floor(min / step); ; i++) {
+    out.push(i * step);
+    if (i * step >= max) return out;
+  }
+}
+
+const tooltip = {
+  show(x, y, title, rows) {
+    const box = document.getElementById("tooltip");
+    box.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "muted";
+    head.textContent = title;
+    box.append(head);
+    for (const r of rows) {
+      const row = document.createElement("div");
+      row.className = "row";
+      if (r.color) {
+        const key = document.createElement("i");
+        key.className = "key";
+        key.style.background = r.color;
+        row.append(key);
+      }
+      const value = document.createElement("b");
+      value.textContent = r.value;
+      const name = document.createElement("span");
+      name.textContent = r.name;
+      row.append(value, name);
+      box.append(row);
+    }
+    box.hidden = false;
+    const { width, height } = box.getBoundingClientRect();
+    box.style.left = Math.max(4, x + 16 + width > innerWidth ? x - width - 16 : x + 16) + "px";
+    box.style.top = Math.max(4, Math.min(y + 12, innerHeight - height - 4)) + "px";
+  },
+  hide() { document.getElementById("tooltip").hidden = true; },
+};
+
+/**
+ * Lines over time. series: [{name, color, values}], values aligned with times,
+ * null where nothing was measured. limit: {name, value} or null.
+ */
+function lineChart(host, { times, series, format, limit, zero, binary, label }) {
+  const width = Math.max(280, host.clientWidth);
+  const height = 240;
+  const pad = { l: 76, r: 14, t: 10, b: 26 };
+  const root = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": label, tabindex: 0 });
+  let min = Infinity, max = -Infinity;
+  for (const s of series) for (const v of s.values) if (v !== null) { if (v < min) min = v; if (v > max) max = v; }
+  if (min > max) { min = 0; max = 1; }
+  if (zero) min = Math.min(0, min);
+  else if (max - min < 1) { min -= 0.5; max += 0.5; }
+  if (limit && limit.value <= max + (max - min)) max = Math.max(max, limit.value);
+  const y = ticks(min, max, 4, binary);
+  const [y0, y1] = [y[0], y[y.length - 1]];
+  const t0 = times[0] ?? 0, t1 = Math.max(times[times.length - 1] ?? 1, t0 + 1000);
+  const X = (t) => pad.l + ((t - t0) / (t1 - t0)) * (width - pad.l - pad.r);
+  const Y = (v) => pad.t + (1 - (v - y0) / (y1 - y0)) * (height - pad.t - pad.b);
+  const ink = css("--ink-2"), font = { "font-size": 12, "font-family": "system-ui, sans-serif", fill: ink };
+  for (const v of y) {
+    root.append(svg("line", { x1: pad.l, x2: width - pad.r, y1: Y(v), y2: Y(v), stroke: css(v === y0 ? "--axis" : "--grid"), "stroke-width": 1 }));
+    const text = svg("text", { x: pad.l - 8, y: Y(v) + 4, "text-anchor": "end", ...font });
+    text.textContent = format(v);
+    root.append(text);
+  }
+  const wanted = Math.max(2, Math.floor((width - pad.l) / 130));
+  for (let i = 0; i <= wanted; i++) {
+    const t = t0 + ((t1 - t0) * i) / wanted;
+    const text = svg("text", { x: X(t), y: height - 6, "text-anchor": i === 0 ? "start" : i === wanted ? "end" : "middle", ...font });
+    text.textContent = new Date(t).toLocaleTimeString();
+    root.append(text);
+  }
+  if (limit && limit.value >= y0 && limit.value <= y1) {
+    root.append(svg("line", { x1: pad.l, x2: width - pad.r, y1: Y(limit.value), y2: Y(limit.value), stroke: ink, "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+    const text = svg("text", { x: width - pad.r, y: Y(limit.value) + (Y(limit.value) < 24 ? 15 : -5), "text-anchor": "end", ...font });
+    text.textContent = `${limit.name} ${format(limit.value)}`;
+    root.append(text);
+  }
+  for (const s of series) {
+    let d = "", pen = false;
+    s.values.forEach((v, i) => {
+      if (v === null) { pen = false; return; }
+      d += `${pen ? "L" : "M"}${X(times[i]).toFixed(1)} ${Y(v).toFixed(1)}`;
+      pen = true;
+    });
+    root.append(svg("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  }
+
+  // The crosshair snaps to the nearest measurement and lists every series.
+  const cross = svg("g", { visibility: "hidden", "data-screen-only": "" });
+  root.append(cross);
+  let at = -1;
+  const show = (i) => {
+    if (!times.length) return;
+    at = Math.max(0, Math.min(times.length - 1, i));
+    const x = X(times[at]);
+    cross.replaceChildren(svg("line", { x1: x, x2: x, y1: pad.t, y2: height - pad.b, stroke: css("--axis"), "stroke-width": 1 }));
+    const rows = [];
+    for (const s of series) {
+      const v = s.values[at];
+      if (v !== null) cross.append(svg("circle", { cx: x, cy: Y(v), r: 4, fill: s.color, stroke: css("--surface"), "stroke-width": 2 }));
+      rows.push({ color: s.color, name: s.name, value: v === null ? "no data" : format(v) });
+    }
+    if (limit) rows.push({ name: limit.name, value: format(limit.value) });
+    cross.setAttribute("visibility", "visible");
+    const box = root.getBoundingClientRect();
+    tooltip.show(box.left + (x / width) * box.width, box.top + 20, new Date(times[at]).toLocaleTimeString(), rows);
+  };
+  const hide = () => { at = -1; cross.setAttribute("visibility", "hidden"); tooltip.hide(); };
+  root.addEventListener("pointermove", (e) => {
+    const box = root.getBoundingClientRect();
+    const t = t0 + (((e.clientX - box.left) / box.width) * width - pad.l) / (width - pad.l - pad.r) * (t1 - t0);
+    let lo = 0, hi = times.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] < t) lo = mid + 1; else hi = mid; }
+    show(lo > 0 && t - times[lo - 1] < times[lo] - t ? lo - 1 : lo);
+  });
+  root.addEventListener("pointerleave", hide);
+  root.addEventListener("blur", hide);
+  root.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    show(at < 0 ? times.length - 1 : at + step);
+  });
+  root.isBusy = () => at >= 0;
+  host.replaceChildren(root);
+  return root;
+}
+
+function sparkline(root, values) {
+  const width = 240, height = 40;
+  const known = values.filter((v) => v !== null);
+  root.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  root.setAttribute("preserveAspectRatio", "none");
+  if (known.length < 2) return root.replaceChildren();
+  let min = Math.min(...known), max = Math.max(...known);
+  // A calm sensor should look calm.
+  const middle = (min + max) / 2, least = Math.max(1, Math.abs(middle) * 0.1);
+  if (max - min < least) { min = middle - least / 2; max = middle + least / 2; }
+  let d = "", pen = false;
+  values.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    d += `${pen ? "L" : "M"}${((i / (values.length - 1)) * width).toFixed(1)} ${(height - 3 - ((v - min) / (max - min)) * (height - 6)).toFixed(1)}`;
+    pen = true;
+  });
+  root.replaceChildren(svg("path", { d, fill: "none", stroke: css("--s1"), "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke" }));
+}
+
+/** Horizontal bars for one measure. rows: [{name, value, detail}] */
+function barChart(host, { rows, format, label }) {
+  const width = Math.max(280, host.clientWidth), slot = 34;
+  const names = Math.min(260, width * 0.4), room = 110;
+  const height = rows.length * slot + 6;
+  const root = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": label });
+  const max = Math.max(...rows.map((r) => r.value), 1e-9);
+  const font = { "font-size": 13, "font-family": "system-ui, sans-serif" };
+  rows.forEach((r, i) => {
+    const y = i * slot + 7, h = 20, w = Math.max(2, (r.value / max) * (width - names - room)), c = Math.min(4, w);
+    const name = svg("text", { x: names - 10, y: y + 15, "text-anchor": "end", fill: css("--ink"), ...font });
+    const room4 = Math.floor(names / 7.2);
+    name.textContent = r.name.length > room4 ? r.name.slice(0, room4 - 1) + "…" : r.name;
+    const bar = svg("path", { d: `M${names} ${y}h${w - c}q${c} 0 ${c} ${c}v${h - 2 * c}q0 ${c} ${-c} ${c}h${c - w}z`, fill: css("--s1") });
+    const value = svg("text", { x: names + w + 8, y: y + 15, fill: css("--ink"), "font-weight": 600, ...font });
+    value.textContent = format(r.value);
+    const hit = svg("rect", { x: 0, y: i * slot, width, height: slot, fill: "transparent" });
+    hit.addEventListener("pointermove", (e) => {
+      bar.setAttribute("opacity", 0.8);
+      tooltip.show(e.clientX, e.clientY, r.name, r.detail);
+    });
+    hit.addEventListener("pointerleave", () => { bar.removeAttribute("opacity"); tooltip.hide(); });
+    root.append(name, bar, value, hit);
+  });
+  root.append(svg("line", { x1: names, x2: names, y1: 0, y2: height, stroke: css("--axis"), "stroke-width": 1 }));
+  host.replaceChildren(root);
+  return root;
+}
+
+/** A standalone copy of a chart, with title and legend, as SVG text. */
+function chartFile(chart, title, series) {
+  const [, , w, h] = chart.getAttribute("viewBox").split(" ").map(Number);
+  const line = 20, top = 34, legend = series.length > 1 ? series.length * line + 8 : 0;
+  const copy = chart.cloneNode(true);
+  copy.querySelectorAll("[data-screen-only]").forEach((e) => e.remove());
+  const total = h + top + legend;
+  const root = svg("svg", { xmlns: SVG, viewBox: `0 0 ${w} ${total}`, width: w, height: total });
+  root.append(svg("rect", { width: w, height: total, fill: css("--surface") }));
+  const font = { "font-family": "system-ui, sans-serif", fill: css("--ink") };
+  const head = svg("text", { x: 12, y: 22, "font-size": 15, "font-weight": 600, ...font });
+  head.textContent = title;
+  const body = svg("g", { transform: `translate(0 ${top})` });
+  body.append(...copy.childNodes);
+  root.append(head, body);
+  if (legend) series.forEach((s, i) => {
+    const y = top + h + 12 + i * line;
+    root.append(svg("line", { x1: 14, x2: 32, y1: y, y2: y, stroke: s.color, "stroke-width": 3 }));
+    const text = svg("text", { x: 40, y: y + 4, "font-size": 12, ...font });
+    text.textContent = s.name;
+    root.append(text);
+  });
+  return { text: new XMLSerializer().serializeToString(root), width: w, height: total };
+}
+
+async function chartPng(file) {
+  const image = new Image();
+  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(file.text);
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = file.width * 2;
+  canvas.height = file.height * 2;
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  return new Promise((done) => canvas.toBlob(done, "image/png"));
+}

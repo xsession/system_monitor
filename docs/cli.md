@@ -1,0 +1,31 @@
+# Command line
+
+Without a command, `system-monitor` starts the dashboard. Add `--help` to any command for all its options.
+
+| Command | Purpose |
+| --- | --- |
+| `serve` | Start the dashboard. `--no-open` leaves the browser alone, `--port` changes the port |
+| `sensors` | Print all sensors. `--watch` repeats, `--json` prints JSON |
+| `record <file>` | Record sensors to a file. See [export](graphs.md#from-the-command-line) |
+| `drivers` | Scan drivers. `--problems` shows only what needs attention |
+| `info` | Describe the hardware |
+| `stress <test>` | Test stability: `cpu`, `memory`, `gpu`, `vram` or `power` |
+| `bench <test>` | Run a test with different settings and compare |
+| `reports` | Compare saved runs. `--format` and `--output` choose where it goes |
+
+`stress gpu --list-gpus` prints the GPU numbers that `--gpu` takes.
+
+`--config <file>` works with every command and picks another [settings file](settings.md).
+
+`stress` exits with 0 only if the test passed. Files are never overwritten.
+
+## Use it from another device
+
+```sh
+system-monitor serve --address 0.0.0.0 --token "a-long-random-secret" --no-open
+```
+
+Then open `http://<this PC>:8642` and enter the token. You can also set the token in the `SYSTEM_MONITOR_TOKEN` variable, which keeps it out of the process list.
+
+!!! warning
+    The connection is not encrypted, and whoever has the token can start tests on this PC. Use it only on a network you trust, or through a VPN or SSH tunnel.

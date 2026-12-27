@@ -1,0 +1,64 @@
+site_name: System Monitor
+site_description: Sensors, driver checks, stability tests and benchmarks for Windows, Linux, macOS and Android
+site_url: https://xsession.github.io/system_monitor/
+repo_url: https://github.com/xsession/system_monitor
+repo_name: xsession/system_monitor
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  logo: assets/icon.svg
+  favicon: assets/icon.svg
+  font: false
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: blue
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: blue
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - search.suggest
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+validation:
+  links:
+    anchors: warn
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Using it:
+      - Sensors: sensors.md
+      - Graphs and export: graphs.md
+      - Tests and benchmarks: benchmarks.md
+      - Driver scan: drivers.md
+      - Alerts: alerts.md
+      - Android app: android.md
+  - Reference:
+      - Command line: cli.md
+      - Settings: settings.md
+      - HTTP API: api.md
+  - Contributing:
+      - Development: development.md
+      - Releases: releases.md

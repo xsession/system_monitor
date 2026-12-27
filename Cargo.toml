@@ -1,0 +1,78 @@
+[package]
+name = "system-monitor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Cross-platform hardware monitor, driver scanner and stability tester"
+repository = "https://github.com/xsession/system_monitor"
+
+[features]
+default = ["gpu-stress"]
+# GPU and VRAM stress tests (Vulkan on Linux, DirectX 12 on Windows, Metal on macOS).
+gpu-stress = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+bytemuck = { version = "1", optional = true }
+chrono = "0.4"
+clap = { version = "4", features = ["derive", "env"] }
+core_affinity = "0.8"
+ctrlc = { version = "3", features = ["termination"] }
+dirs = "6"
+open = "5"
+pollster = { version = "0.4", optional = true }
+rust_xlsxwriter = { version = "0.107", features = ["chrono"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.40"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync"] }
+toml = "1"
+ureq = { version = "3", default-features = false }
+wgpu = { version = "31", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+nvml-wrapper = "0.13"
+starship-battery = "0.12"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# The app is small; its number crunching is not usable unoptimised.
+[profile.dev]
+opt-level = 1
+
+[package.metadata.deb]
+maintainer = "xsession <xsession@users.noreply.github.com>"
+copyright = "System Monitor contributors"
+extended-description = "Shows temperatures, clocks, voltages, power and load, checks drivers, tests stability and compares benchmarks in a local web dashboard."
+section = "utils"
+depends = "$auto"
+recommends = "smartmontools, pci.ids"
+assets = [
+  ["target/release/system-monitor", "usr/bin/", "755"],
+  ["packaging/linux/system-monitor.desktop", "usr/share/applications/", "644"],
+  ["web/icon.svg", "usr/share/icons/hicolor/scalable/apps/system-monitor.svg", "644"],
+  ["README.md", "usr/share/doc/system-monitor/", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "Not specified"
+assets = [
+  { source = "target/release/system-monitor", dest = "/usr/bin/system-monitor", mode = "755" },
+  { source = "packaging/linux/system-monitor.desktop", dest = "/usr/share/applications/system-monitor.desktop", mode = "644" },
+  { source = "web/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/system-monitor.svg", mode = "644" },
+]
+[package.metadata.generate-rpm.recommends]
+smartmontools = "*"
+hwdata = "*"
