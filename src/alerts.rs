@@ -115,6 +115,7 @@ pub fn default_rules() -> Vec<Rule> {
             hold_secs: 60,
             ..fault("Another PC stopped answering", "remote/*/online")
         },
+        fault("Possible malware or break-in", "security/serious/*"),
         Rule {
             kind: Some(Kind::Fan),
             op: Op::Stalls,

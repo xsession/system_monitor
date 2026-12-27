@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::alerts::Rule;
 use crate::export::{self, Format, Table};
 use crate::hub::Hub;
+use crate::network::View;
 use crate::stress::{self, Plan, Runner};
 use crate::tuning::Tuning;
 
@@ -107,6 +108,8 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/api/history", post(history))
         .route("/api/export", post(export_history))
         .route("/api/programs", get(programs))
+        .route("/api/network", get(network))
+        .route("/api/network/expected", post(expect))
         .route("/api/health", get(health))
         .route("/api/updates", post(updates))
         .route("/api/frames", post(frames).layer(DefaultBodyLimit::max(200 << 20)))
@@ -185,6 +188,22 @@ async fn authorise(State(app): Shared, request: Request, next: Next) -> Response
         }
     }
     next.run(request).await
+}
+
+async fn network(State(app): Shared) -> Json<View> {
+    Json(app.hub.watcher().map(|w| w.view()).unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct Expect {
+    key: String,
+    expected: bool,
+}
+
+async fn expect(State(app): Shared, Json(e): Json<Expect>) -> Reply {
+    let watcher = app.hub.watcher().context("the network watch is off")?;
+    watcher.expect(&e.key, e.expected)?;
+    Ok(Json(json!({})))
 }
 
 async fn snapshot(State(app): Shared) -> Reply {

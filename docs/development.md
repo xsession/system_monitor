@@ -42,3 +42,6 @@ cd android && gradle assembleRelease
 pip install -r docs/requirements.txt
 mkdocs serve
 ```
+
+- `docs/tutorial/` teaches step by step. `docs/theory/` explains how things work. The other pages are for looking things up.
+- Pictures show real hardware. Before you add one, check it for names, folders, programs and serial numbers.

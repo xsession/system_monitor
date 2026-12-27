@@ -150,13 +150,14 @@ const title = (s) => `${s.device} · ${s.name}`;
 
 // ---------------------------------------------------------------- pages
 
-const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", health: "Health", alerts: "Alerts", hardware: "Hardware" };
+const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", network: "Network", health: "Health", alerts: "Alerts", hardware: "Hardware" };
 const ICONS = {
   overview: "M2 2h6v6H2zM10 2h6v3h-6zM10 7h6v9h-6zM2 10h6v6H2z",
   sensors: "M7 10.5V3.5a2 2 0 0 1 4 0v7a3.5 3.5 0 1 1-4 0zM9 6v7",
   graphs: "M2 2v14h14M4.5 12l3-4 3 2 4.5-6",
   benchmarks: "M3.5 13.5a7 7 0 1 1 11 0M9 10l3.5-4M9 10.5v.01M5 16h8",
   drivers: "M5 5h8v8H5zM7 5V2M11 5V2M7 16v-3M11 16v-3M5 7H2M5 11H2M16 7h-3M16 11h-3",
+  network: "M9 2v4M6.5 6h5v4h-5zM9 10v2M3.5 12h11M3.5 12v2M14.5 12v2M2 14h3v2H2zM13 14h3v2h-3z",
   health: "M2 9h3.5l2-5 3 10 2-5H16",
   alerts: "M4 13V8a5 5 0 0 1 10 0v5l1.5 1.5h-13zM7.5 16.5h3",
   hardware: "M2 3h14v9H2zM6 15.5h6M9 12v3.5",
@@ -177,7 +178,7 @@ function open(name) {
   }
   $("page-name").textContent = PAGES[name];
   tooltip.hide();
-  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), health: () => loadHealth(false), alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
+  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
   render();
 }
 
@@ -244,6 +245,8 @@ async function poll() {
     announce(false);
     $("connection").replaceChildren(el("i", { class: "dot good" }), "connected");
     if (wasTesting && !next.test) await loadReports();
+    if (page === "network") await loadNetwork();
+    if (page === "alerts") renderEvents((await api("api/alerts")).events);
     render();
   } catch {
     $("connection").replaceChildren(el("i", { class: "dot critical" }), "not connected, trying again");
@@ -289,16 +292,44 @@ let sparks = { tick: 0 };
 const tooHot = (s) => s.kind === "temperature" && s.value >= (s.limit ?? 95) - 5;
 
 let order = "cpu";
-/** The busiest programs, by the column the user picked. */
+/** Groups the user opened or closed; the others follow `open`. */
+const unfolded = store.get("unfolded", {});
+/** The busiest programs, by the column the user picked, with a look inside containers and interpreters. */
 function renderPrograms() {
   const columns = [["cpu", "CPU", "load"], ["memory", "Memory", "data"], ["disk", "Disk", "throughput"], ["gpu", "GPU", "load"], ["gpu_memory", "GPU mem", "data"]]
     .filter(([key]) => key === "cpu" || snap.processes.some((p) => p[key] !== undefined));
   if (!columns.some(([key]) => key === order)) order = "cpu";
-  const list = [...snap.processes].sort((a, b) => (b[order] ?? -1) - (a[order] ?? -1)).slice(0, 20);
+  const sorted = (l) => [...l].sort((a, b) => (b[order] ?? -1) - (a[order] ?? -1));
+  const keyOf = (name, container) => `${container ? "container" : "program"}:${name}`;
+  const inside = new Map();
+  for (const p of snap.processes) {
+    const key = keyOf(p.container ?? p.runtime ?? p.name, p.container);
+    inside.set(key, [...(inside.get(key) ?? []), p]);
+  }
+  const cells = (p) => columns.map(([key, , kind]) => el("td", { class: `n${key === order ? " now" : ""}` }, format(kind, p[key])));
+  const about = (p) => `${p.name}, process ${p.pid}`;
+  const rows = sorted(snap.groups).slice(0, 20).flatMap((g) => {
+    const key = keyOf(g.name, g.container), all = sorted(inside.get(key) ?? []);
+    // One process on its own needs no group around it.
+    if (g.count === 1 && all.length && !g.container) {
+      const p = all[0];
+      return [el("tr", { class: "data" }, el("td", { class: "name", title: about(p) }, p.script ?? p.name, p.script ? el("span", { class: "of" }, p.runtime) : null), ...cells(p))];
+    }
+    const open = unfolded[key] ?? Boolean(g.open);
+    const toggle = () => { unfolded[key] = !open; store.set("unfolded", unfolded); renderPrograms(); };
+    const shown = open ? all.slice(0, 5) : [], more = g.count - shown.length;
+    return [
+      el("tr", { class: "data" }, el("td", { class: "name" }, el("button", { class: "fold", "aria-expanded": String(open), "data-fold": key, onclick: toggle }, `${open ? "▾" : "▸"} ${g.name}`),
+        el("span", { class: "of" }, g.container ? `container${g.count > 1 ? ` ×${g.count}` : ""}` : `×${g.count}`)), ...cells(g)),
+      ...shown.map((p) => el("tr", { class: "data inside" }, el("td", { class: "name", title: about(p) }, p.script ?? p.name, el("span", { class: "of" }, g.container && p.script ? p.runtime : p.pid)), ...cells(p))),
+      open && more > 0 ? el("tr", { class: "inside" }, el("td", { class: "muted", colspan: columns.length + 1 }, `and ${more} more`)) : null,
+    ].filter(Boolean);
+  });
+  const focused = document.activeElement?.dataset?.fold;
   $("processes").replaceChildren(el("thead", {}, el("tr", {}, el("th", {}, "Program"), ...columns.map(([key, name]) =>
     el("th", { class: "n", "aria-sort": key === order ? "descending" : "none" }, el("button", { class: "x", title: `Sort by ${name}`, onclick: () => { order = key; renderPrograms(); } }, name))))),
-  el("tbody", {}, ...list.map((p) => el("tr", { class: "data" }, el("td", { class: "name", title: `${p.name}, process ${p.pid}` }, p.name),
-    ...columns.map(([key, , kind]) => el("td", { class: `n${key === order ? " now" : ""}` }, format(kind, p[key])))))));
+  el("tbody", {}, ...rows));
+  if (focused) [...$("processes").querySelectorAll("[data-fold]")].find((b) => b.dataset.fold === focused)?.focus();
 }
 
 /** A small table of sensors: name, now and highest. */
@@ -938,6 +969,104 @@ function renderHealth() {
     : [el("tr", {}, el("td", { colSpan: 3, class: "muted" }, "Nothing is on record."))])));
 }
 
+// ---------------------------------------------------------------- network
+
+const MEDIA = { vpn: "VPN", wifi: "Wi-Fi", wired: "Wired", virtual: "Containers" };
+const SCOPES = { here: "This PC", local: "Local network", vpn: "VPN", internet: "Internet" };
+let net = null, netChart = null, netChartAt = 0;
+async function loadNetwork() {
+  net = await api("api/network");
+  await renderNetwork();
+}
+
+/** The networks behind the choice at the top: all, only local ones, only VPNs, or a single one. */
+function pickedNetworks() {
+  const pick = store.get("net", "all"), all = net.interfaces;
+  if (pick === "local") return all.filter((i) => i.medium === "wifi" || i.medium === "wired");
+  if (pick === "vpn") return all.filter((i) => i.medium === "vpn");
+  // A VPN's traffic passes the network card as well, so adding both would count it twice.
+  return pick === "all" ? all.filter((i) => i.medium === "wifi" || i.medium === "wired") : all.filter((i) => i.name === pick);
+}
+
+async function renderNetwork() {
+  const pick = store.get("net", "all"), vpns = net.interfaces.filter((i) => i.medium === "vpn");
+  const options = [["all", "Everything"], ["local", "Without VPN"], ["vpn", vpns.length ? "Every VPN" : "VPN (none connected)"], ...net.interfaces.map((i) => [i.name, `${MEDIA[i.medium]}: ${i.name}`])];
+  // A VPN that is off stays chosen, so that it is not mixed up with other traffic.
+  if (!options.some(([v]) => v === pick)) options.push([pick, `${pick} (not connected)`]);
+  if (JSON.stringify(options) !== $("net-pick").dataset.options) {
+    $("net-pick").replaceChildren(...options.map(([v, t]) => el("option", { value: v }, t)));
+    $("net-pick").dataset.options = JSON.stringify(options);
+  }
+  $("net-pick").value = pick;
+  const picked = pickedNetworks(), names = new Set(picked.map((i) => i.name));
+  const list = net.connections.filter((c) => (c.scope === "here" ? $("net-here").checked : pick === "all" || (names.has(c.interface) && (pick !== "local" || c.scope !== "vpn"))));
+  const speed = (v) => (v === undefined ? "–" : format("throughput", v));
+  const add = (a, b) => (b === undefined ? a : (a ?? 0) + b);
+
+  const programs = new Map();
+  for (const c of list) {
+    const p = programs.get(c.program) ?? { name: c.program, count: 0, hosts: new Set() };
+    p.count++; p.hosts.add(c.remote); p.down = add(p.down, c.down); p.up = add(p.up, c.up);
+    programs.set(c.program, p);
+  }
+  const busiest = [...programs.values()].sort((a, b) => (b.down ?? 0) + (b.up ?? 0) - (a.down ?? 0) - (a.up ?? 0) || b.count - a.count).slice(0, 15);
+  const none = (span, text) => [el("tr", {}, el("td", { colSpan: span, class: "muted" }, text))];
+  $("net-programs").replaceChildren(head("Program", ">Down", ">Up", ">Connections", ">Addresses"), el("tbody", {}, ...(busiest.length ? busiest.map((p) => el("tr", { class: "data" },
+    el("td", { class: "name" }, p.name), el("td", { class: "n now" }, speed(p.down)), el("td", { class: "n now" }, speed(p.up)), el("td", { class: "n" }, String(p.count)), el("td", { class: "n" }, String(p.hosts.size)))) : none(5, "Nothing is connected here."))));
+
+  const shown = list.slice(0, 200), bracket = (ip) => (ip.includes(":") ? `[${ip}]` : ip);
+  $("net-connections").replaceChildren(head("Program", "Other end", "Service", "Where", ">Down", ">Up"), el("tbody", {}, ...(shown.length ? shown.map((c) => el("tr", { class: "data" },
+    el("td", { title: c.pid ? `Process ${c.pid}` : "" }, c.program), el("td", { class: "mono" }, `${c.incoming ? "← " : "→ "}${bracket(c.remote)}:${c.port}`, c.state === "trying" ? el("span", { class: "of" }, "no answer yet") : null),
+    el("td", {}, c.service ?? "–", el("span", { class: "of" }, `${c.udp ? "UDP" : "TCP"}${c.incoming ? ` ${c.local_port}` : ""}`)), el("td", {}, SCOPES[c.scope], c.interface ? el("span", { class: "of" }, c.interface) : null),
+    el("td", { class: "n now" }, speed(c.down)), el("td", { class: "n now" }, speed(c.up)))) : none(6, "Nothing is connected here."))));
+
+  const ports = net.listening.filter((l) => (l.from.length ? pick === "all" || l.from.some((n) => names.has(n)) : $("net-here").checked));
+  $("net-ports").replaceChildren(head("Port", "Program", "Service", "Open to"), el("tbody", {}, ...(ports.length ? ports.map((l) => el("tr", { class: "data" },
+    el("td", { class: "mono" }, String(l.port), el("span", { class: "of" }, l.udp ? "UDP" : "TCP")), el("td", {}, l.program), el("td", {}, l.service ?? "–"), el("td", {}, l.from.length ? l.from.join(", ") : "this PC only"))) : none(4, "No port is open here."))));
+
+  renderGuard();
+  $("net-notes").replaceChildren(...net.notes.map((n) => el("p", { class: "note" }, n)));
+  $("net-summary").textContent = net.on ? `${list.length} connection${list.length === 1 ? "" : "s"} · ${net.time ? `looked ${new Date(net.time).toLocaleTimeString()}` : "looking…"}` : "";
+  await drawTraffic([...names]);
+}
+
+/** Findings of the live checks: what is going on now first, then what is over or accepted. */
+function renderGuard() {
+  if (!net.on) {
+    $("guard-state").textContent = "off";
+    $("guard").replaceChildren(el("p", { class: "note" }, "The network watch is off or not available on this system. In the settings file, watch_network = true turns it on."));
+    return;
+  }
+  const now = net.findings.filter((f) => !f.ended && !f.expected), past = net.findings.filter((f) => f.ended && !f.expected), fine = net.findings.filter((f) => f.expected);
+  const accept = (f, expected) => el("button", { onclick: act(async () => { await api("api/network/expected", "POST", { key: f.key, expected }); await loadNetwork(); }) }, expected ? "This is expected" : "Warn me again");
+  const row = (f) => el("div", { class: `finding ${f.ended || f.expected ? "" : DRIVER[f.status][0]}` }, badge([...(f.ended || f.expected ? ["", "–"] : f.status === "failed" ? ["critical", "✕"] : DRIVER[f.status].slice(0, 2)), f.title]),
+    el("small", {}, f.ended ? `${new Date(f.since).toLocaleString()} to ${new Date(f.ended).toLocaleTimeString()}` : `Since ${new Date(f.since).toLocaleString()}`), el("p", {}, f.detail), ...(f.ended || f.expected ? [] : fixList(f.fixes)), accept(f, !f.expected));
+  const real = now.filter((f) => f.status !== "info").length;
+  $("guard-state").textContent = net.time ? (real ? `${real} to look at` : "nothing suspicious seen") : "looking…";
+  const key = JSON.stringify(net.findings);
+  if (key === $("guard").dataset.key) return; // Keep buttons and selections alive.
+  $("guard").dataset.key = key;
+  $("guard").replaceChildren(...now.map(row), ...(now.length ? [] : [el("p", { class: "note" }, "None of the checks found anything. That is a good sign, but no proof: this is no virus scanner.")]),
+    ...(past.length ? [el("h3", {}, "Over, last 24 hours"), ...past.map(row)] : []), ...(fine.length ? [el("h3", {}, "Expected"), ...fine.map(row)] : []));
+}
+
+async function drawTraffic(names) {
+  const total = (what) => names.reduce((sum, n) => sum + (sensor(`net/${n}/${what}`)?.value ?? 0), 0);
+  $("net-now").textContent = names.length ? `↓ ${format("throughput", total("down"))}   ↑ ${format("throughput", total("up"))}` : "";
+  if (netChart?.isBusy() || (Date.now() - netChartAt < 1900 && $("net-chart").dataset.names === names.join())) return;
+  [netChartAt, $("net-chart").dataset.names] = [Date.now(), names.join()];
+  const ids = names.flatMap((n) => [`net/${n}/down`, `net/${n}/up`]).filter(sensor);
+  $("net-chart").hidden = !ids.length;
+  if (!ids.length) return;
+  const data = await api("api/history", "POST", { ids, seconds: 300 });
+  const sum = (what) => data.times.map((_, i) => {
+    const v = names.map((n) => data.series[`net/${n}/${what}`]?.[i]).filter((x) => x !== null && x !== undefined);
+    return v.length ? v.reduce((a, b) => a + b, 0) : null;
+  });
+  netChart = lineChart($("net-chart"), { times: data.times, series: [{ name: "Download", color: css("--s1"), values: sum("down") }, { name: "Upload", color: css("--s2"), values: sum("up") }],
+    limit: null, label: "Traffic over the last five minutes", time: (t) => moment(t, 300), format: (v) => format("throughput", v), height: 150, zero: true, binary: true });
+}
+
 // ---------------------------------------------------------------- alerts
 
 let rules = [];
@@ -959,8 +1088,11 @@ async function loadAlerts() {
       el("td", {}, r.name), el("td", {}, what(r)),
       el("td", {}, r.op === "missing" ? `silent for ${r.hold_secs} s` : r.op === "rises" ? "whenever it grows" : r.op === "stalls" ? `stands still while hot for ${r.hold_secs} s` : `${r.op} ${format(kind(r), r.threshold)} for ${r.hold_secs} s`),
       el("td", {}, el("button", { class: "x", onclick: act(() => saveRules(rules.filter((_, j) => j !== i))) }, "Delete"))))));
-  $("events").replaceChildren(a.events.length
-    ? el("table", {}, el("tbody", {}, ...a.events.map((e) => el("tr", {}, el("td", {}, new Date(e.time).toLocaleString()),
+  renderEvents(a.events);
+}
+function renderEvents(events) {
+  $("events").replaceChildren(events.length
+    ? el("table", {}, el("tbody", {}, ...events.map((e) => el("tr", {}, el("td", {}, new Date(e.time).toLocaleString()),
       el("td", {}, badge(e.raised ? ["critical", "!", "Raised"] : ["good", "✓", "Cleared"])), el("td", {}, e.rule),
       el("td", {}, `${e.label} ${said(e, e.raised)}`, e.busiest ? el("small", {}, `Busiest: ${e.busiest.join(", ")}`) : null)))))
     : el("p", { class: "empty" }, "No alerts so far."));
@@ -1094,6 +1226,8 @@ $("find-updates").onclick = act(findUpdates);
 $("open-frames").onclick = () => $("frame-files").click();
 $("frame-files").onchange = act(async (e) => { const files = [...e.target.files]; e.target.value = ""; await openFrames(files); });
 $("clear-frames").onclick = () => { recordings = []; renderFrames(); };
+$("net-pick").onchange = act(async (e) => { store.set("net", e.target.value); await renderNetwork(); });
+$("net-here").onchange = act(renderNetwork);
 $("check").onclick = act(() => loadHealth(true));
 $("only-trouble").onchange = renderHealth;
 $("test-notify").onclick = act(async () => {

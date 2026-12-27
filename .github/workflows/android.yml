@@ -60,6 +60,14 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir dist
           cp android/app/build/outputs/apk/release/app-release.apk "dist/system-monitor-$version-android.apk"
+      - name: Check the APK
+        run: |
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$apksigner" verify --verbose dist/*.apk
+          # Both processor types must carry the Rust core.
+          for abi in arm64-v8a x86_64; do
+            unzip -l dist/*.apk "lib/$abi/*.so"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: installer-android

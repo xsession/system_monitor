@@ -4,6 +4,17 @@ System Monitor shows what your computer's hardware is doing, checks its drivers,
 
 The program is a single file. It reads the sensors, and serves a dashboard to your own browser at `http://127.0.0.1:8642`. Nothing is sent anywhere, unless you set up [notifications](alerts.md#phone-and-chat) or [Home Assistant](home-assistant.md), or [look for updates](drivers.md#look-for-updates).
 
+[![The Overview page of the dashboard](assets/tutorial/overview.png)](assets/tutorial/overview.png)
+
+## Where to start
+
+| You want to | Go to |
+| --- | --- |
+| Learn the program step by step, with pictures | [Tutorial](tutorial/index.md) |
+| Understand how it measures, tests and judges | [How it works](theory/index.md) |
+| Look up one feature | [Guide](sensors.md) |
+| Look up a command, a setting or the API | [Reference](cli.md) |
+
 ## What it does
 
 | Page | Use it to |
@@ -35,4 +46,4 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 
 Coming from another program? See how it [compares with HWiNFO and OCCT](compared.md).
 
-Next: [install it](install.md).
+Next: [install it](install.md), then take the [tutorial](tutorial/index.md).

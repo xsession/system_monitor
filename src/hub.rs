@@ -15,7 +15,9 @@ use crate::config::Config;
 use crate::diary::{self, SleepWatch};
 use crate::logger::CsvLog;
 use crate::model::{Category, Kind, Reading};
+use crate::network::Watcher;
 use crate::notify::Notifier;
+use crate::providers::programs::{Group, group};
 use crate::providers::{self, Poll, ProcessInfo, Provider};
 use crate::tuning::Tuning;
 use crate::util::now_ms;
@@ -62,6 +64,8 @@ pub struct Snapshot {
     pub interval_ms: u64,
     pub sensors: Vec<SensorView>,
     pub processes: Vec<ProcessInfo>,
+    /// The same, added up by program or container.
+    pub groups: Vec<Group>,
     /// Sensors that exist but cannot be read, and why.
     pub notes: Vec<String>,
     pub alerts: Vec<Event>,
@@ -91,6 +95,9 @@ struct State {
     order: Vec<String>,
     times: VecDeque<u64>,
     processes: Vec<ProcessInfo>,
+    groups: Vec<Group>,
+    /// Every running program by process id.
+    names: HashMap<u32, String>,
     notes: Vec<String>,
     log: Option<CsvLog>,
     log_error: Option<String>,
@@ -108,11 +115,12 @@ pub struct Hub {
     /// What is wrong with a service that runs beside the polling.
     problems: Mutex<BTreeMap<&'static str, String>>,
     sleep: Mutex<SleepWatch>,
+    watcher: Mutex<Option<Arc<Watcher>>>,
     stop: AtomicBool,
 }
 
 /// A panic in one thread must not take the monitor down with it.
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -139,6 +147,7 @@ impl Hub {
             notifier: Notifier::new(&config.notify),
             problems: Mutex::default(),
             sleep: Mutex::default(),
+            watcher: Mutex::default(),
             config,
             state: Mutex::default(),
             alerts: Mutex::new(Engine::new(rules)),
@@ -203,6 +212,22 @@ impl Hub {
         });
     }
 
+    /// Watch connections and look for signs of trouble from now on.
+    pub fn watch_network(self: &Arc<Self>) {
+        // Android hides connections from apps.
+        if self.config.watch_network && !cfg!(target_os = "android") {
+            *lock(&self.watcher) = Some(Watcher::start(self));
+        }
+    }
+
+    pub fn watcher(&self) -> Option<Arc<Watcher>> {
+        lock(&self.watcher).clone()
+    }
+
+    pub fn program_names(&self) -> HashMap<u32, String> {
+        lock(&self.state).names.clone()
+    }
+
     /// Show or clear a problem on the Overview page.
     pub fn set_problem(&self, of: &'static str, problem: Option<String>) {
         let mut list = lock(&self.problems);
@@ -243,6 +268,9 @@ impl Hub {
             {
                 eprintln!("Could not note that the PC slept: {e:#}");
             }
+        }
+        if let Some(w) = self.watcher() {
+            poll.readings.extend(w.readings());
         }
         self.ingest(now, poll);
     }
@@ -309,7 +337,9 @@ impl Hub {
         }
         state.notes = poll.notes;
         if let Some(p) = poll.processes {
-            state.processes = trim(p);
+            state.names = p.iter().map(|p| (p.pid, p.label())).collect();
+            state.groups = top_groups(group(&p));
+            state.processes = trim(p, &state.groups);
         }
         if let Some(log) = &mut state.log
             && let Err(e) = log.append(now, &poll.readings)
@@ -389,6 +419,7 @@ impl Hub {
             interval_ms: self.config.interval_ms,
             sensors,
             processes: state.processes.clone(),
+            groups: state.groups.clone(),
             notes: {
                 let kept = lock(&self.archive_error).clone();
                 state
@@ -534,7 +565,7 @@ impl Hub {
 }
 
 /// Keep the processes at the top of any column, busiest first.
-fn trim(mut list: Vec<ProcessInfo>) -> Vec<ProcessInfo> {
+fn trim(mut list: Vec<ProcessInfo>, groups: &[Group]) -> Vec<ProcessInfo> {
     let mut keep: HashSet<u32> = HashSet::new();
     let mut top = |list: &mut Vec<ProcessInfo>, key: fn(&ProcessInfo) -> f64| {
         list.sort_by(|a, b| key(b).total_cmp(&key(a)));
@@ -545,15 +576,42 @@ fn trim(mut list: Vec<ProcessInfo>) -> Vec<ProcessInfo> {
     top(&mut list, |p| p.disk.unwrap_or(0.0));
     top(&mut list, |p| p.memory as f64);
     top(&mut list, |p| p.cpu.into());
+    // Looking inside a group should always show something.
+    let mut inside: HashMap<(bool, &str), usize> =
+        groups.iter().filter(|g| g.open).map(|g| ((g.container, g.name.as_str()), 0)).collect();
+    for p in &list {
+        if let Some(n) = inside.get_mut(&(p.container.is_some(), p.group())).filter(|n| **n < 5) {
+            *n += 1;
+            keep.insert(p.pid);
+        }
+    }
     list.retain(|p| keep.contains(&p.pid));
+    list
+}
+
+/// Keep the groups at the top of any column, busiest first.
+fn top_groups(mut list: Vec<Group>) -> Vec<Group> {
+    let mut keep: HashSet<(bool, String)> = HashSet::new();
+    let keys: [fn(&Group) -> f64; 5] = [
+        |g| g.gpu.unwrap_or(0.0).into(),
+        |g| g.gpu_memory.unwrap_or(0) as f64,
+        |g| g.disk.unwrap_or(0.0),
+        |g| g.memory as f64,
+        |g| g.cpu.into(),
+    ];
+    for key in keys {
+        list.sort_by(|a, b| key(b).total_cmp(&key(a)));
+        keep.extend(list.iter().take(20).filter(|g| key(g) > 0.0).map(|g| (g.container, g.name.clone())));
+    }
+    list.retain(|g| keep.contains(&(g.container, g.name.clone())));
     list
 }
 
 /// The three programs using the processor most, such as "firefox 34 %".
 fn busiest(list: &[ProcessInfo]) -> Vec<String> {
-    let mut total: HashMap<&str, f32> = HashMap::new();
+    let mut total: HashMap<String, f32> = HashMap::new();
     for p in list {
-        *total.entry(&p.name).or_default() += p.cpu;
+        *total.entry(p.label()).or_default() += p.cpu;
     }
     let mut total: Vec<_> = total.into_iter().filter(|(_, cpu)| *cpu >= 2.0).collect();
     total.sort_by(|a, b| b.1.total_cmp(&a.1));

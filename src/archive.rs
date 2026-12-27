@@ -35,7 +35,7 @@ pub struct Meta {
     pub kind: Kind,
 }
 
-/// What all processes of one name used on average.
+/// What all processes with one label used on average.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Program {
     pub name: String,
@@ -306,7 +306,7 @@ impl Writer {
         if let Some(list) = processes {
             self.looks += 1;
             for p in list {
-                let u = self.programs.entry(p.name.clone()).or_default();
+                let u = self.programs.entry(p.label()).or_default();
                 u.cpu += p.cpu;
                 u.memory += p.memory;
                 if let Some(g) = p.gpu {
@@ -479,7 +479,7 @@ mod tests {
     }
 
     fn process(name: &str, cpu: f32) -> ProcessInfo {
-        ProcessInfo { pid: 1, name: name.into(), cpu, memory: 1 << 20, disk: None, gpu: None, gpu_memory: None }
+        ProcessInfo { pid: 1, name: name.into(), cpu, memory: 1 << 20, ..Default::default() }
     }
 
     #[test]

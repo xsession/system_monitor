@@ -4,9 +4,9 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, Networks, ProcessRefreshKind, ProcessesToUpdate};
+use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
 
-use super::{Poll, ProcessInfo, Provider};
+use super::{Poll, ProcessInfo, Provider, programs};
 use crate::model::{Category, Kind, Reading};
 
 pub struct System {
@@ -16,6 +16,8 @@ pub struct System {
     last: Instant,
     last_processes: Option<Instant>,
     last_disks: Instant,
+    #[cfg(target_os = "linux")]
+    containers: programs::Containers,
 }
 
 impl System {
@@ -31,6 +33,8 @@ impl System {
             last: Instant::now(),
             last_processes: None,
             last_disks: Instant::now(),
+            #[cfg(target_os = "linux")]
+            containers: Default::default(),
         })
     }
 
@@ -154,13 +158,19 @@ impl System {
         }
         let seconds = self.last_processes.replace(Instant::now()).map(|t| t.elapsed().as_secs_f64());
         let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_disk_usage().without_tasks();
+        // A shell can turn into another program, but asking again is only cheap on Linux.
+        let kind = kind.with_cmd(if cfg!(target_os = "linux") { UpdateKind::Always } else { UpdateKind::OnlyIfNotSet });
         // Elsewhere the figure is either missing or a misleading zero.
         let kind = if cfg!(any(windows, target_os = "linux")) { kind.with_gpu_usage().with_gpu_memory() } else { kind };
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         let threads = self.sys.cpus().len().max(1) as f32;
-        let list = self.sys.processes().values().filter(|p| p.thread_kind().is_none()).map(|p| ProcessInfo {
+        let all = self.sys.processes();
+        let list = all.values().filter(|p| p.thread_kind().is_none()).map(|p| ProcessInfo {
             pid: p.pid().as_u32(),
             name: p.name().to_string_lossy().into_owned(),
+            runtime: None,
+            script: None,
+            container: None,
             cpu: p.cpu_usage() / threads,
             memory: p.memory(),
             // The first look counts everything since the program started.
@@ -173,7 +183,24 @@ impl System {
             gpu: p.gpu_usage().filter(|g| *g > 0.0),
             gpu_memory: p.gpu_memory().filter(|m| *m > 0),
         });
-        out.processes = Some(list.collect());
+        let mut list: Vec<ProcessInfo> = list.collect();
+        let mut workers = Vec::new();
+        for (i, p) in list.iter_mut().enumerate() {
+            let Some(process) = all.get(&sysinfo::Pid::from_u32(p.pid)) else { continue };
+            let args: Vec<String> = process.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            let pid = p.pid;
+            if programs::describe(p, &args, || programs::folder(pid)) {
+                workers.push((i, process.parent().map(|p| p.as_u32())));
+            }
+        }
+        for (i, parent) in workers {
+            // The parent may be another helper, which then has no name either.
+            let script = list.iter().find(|p| Some(p.pid) == parent).and_then(|p| p.script.clone());
+            list[i].script = Some(script.unwrap_or_else(|| "worker".into()));
+        }
+        #[cfg(target_os = "linux")]
+        self.containers.fill(&mut list);
+        out.processes = Some(list);
     }
 }
 

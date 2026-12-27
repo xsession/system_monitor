@@ -24,7 +24,9 @@ theme:
         icon: material/weather-sunny
         name: Switch to light mode
   features:
+    - navigation.tabs
     - navigation.sections
+    - navigation.top
     - navigation.footer
     - content.code.copy
     - content.action.edit
@@ -46,18 +48,35 @@ validation:
     anchors: warn
 
 nav:
-  - Home: index.md
-  - Install: install.md
-  - Using it:
+  - Home:
+      - System Monitor: index.md
+      - Install: install.md
+      - Compared with HWiNFO and OCCT: compared.md
+  - Tutorial:
+      - tutorial/index.md
+      - 1. First look: tutorial/first-look.md
+      - 2. Watch and record: tutorial/watch.md
+      - 3. Test the PC: tutorial/test.md
+      - 4. Find problems: tutorial/problems.md
+      - 5. Get told: tutorial/alerts.md
+      - 6. Keep it running: tutorial/keep-running.md
+  - How it works:
+      - theory/index.md
+      - Measuring: theory/measuring.md
+      - History: theory/history.md
+      - Alerts: theory/alerts.md
+      - Tests: theory/tests.md
+      - Health and drivers: theory/diagnosis.md
+      - Security: theory/security.md
+  - Guide:
       - Sensors: sensors.md
       - Graphs and export: graphs.md
       - Tests and benchmarks: benchmarks.md
       - Driver scan: drivers.md
       - Health: health.md
-      - Home Assistant: home-assistant.md
       - Alerts: alerts.md
+      - Home Assistant: home-assistant.md
       - Android app: android.md
-      - Compared with HWiNFO and OCCT: compared.md
   - Reference:
       - Command line: cli.md
       - Settings: settings.md

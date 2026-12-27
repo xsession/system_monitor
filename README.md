@@ -10,6 +10,8 @@ Shows what your computer's hardware is doing, checks its drivers, tests its stab
 - **Home Assistant and your own scripts:** send sensors over MQTT, and add values from any program
 - **Alerts and logging:** thresholds on any sensor, messages to your phone or chat, months of history, CSV logs, a Prometheus endpoint, sensors of other PCs
 
+![The dashboard](docs/assets/tutorial/overview.png)
+
 ## Start
 
 Download an installer from the [releases page](https://github.com/xsession/system_monitor/releases), or build it with [Rust](https://rustup.rs):
@@ -23,3 +25,6 @@ The dashboard opens at <http://127.0.0.1:8642>.
 ## Documentation
 
 <https://xsession.github.io/system_monitor/>, or read the [docs folder](docs/index.md).
+
+- [Tutorial](docs/tutorial/index.md): learn it step by step, with pictures
+- [How it works](docs/theory/index.md): the theory of operation

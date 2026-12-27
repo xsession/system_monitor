@@ -42,7 +42,7 @@ Start **System Monitor** from the menu, or run:
 system-monitor
 ```
 
-Your browser opens the dashboard. Close the terminal window, or press Ctrl+C in it, to stop.
+Your browser opens the dashboard. Close the terminal window, or press Ctrl+C in it, to stop. The [tutorial](tutorial/first-look.md) shows you around.
 
 ## Build it yourself
 

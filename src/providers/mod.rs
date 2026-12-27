@@ -7,6 +7,7 @@ pub mod lhm;
 pub mod linux;
 #[cfg(not(target_os = "android"))]
 pub mod nvidia;
+pub mod programs;
 pub mod remote;
 pub mod script;
 pub mod smart;
@@ -20,10 +21,19 @@ use serde::Serialize;
 use crate::config::Config;
 use crate::model::Reading;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ProcessInfo {
     pub pid: u32,
     pub name: String,
+    /// The interpreter it is, such as "python".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<&'static str>,
+    /// What the interpreter runs, such as "train.py".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+    /// Name of the container it runs in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
     /// Percent of the whole machine, so 100 means every core is busy.
     pub cpu: f32,
     pub memory: u64,
@@ -35,6 +45,25 @@ pub struct ProcessInfo {
     pub gpu: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_memory: Option<u64>,
+}
+
+impl ProcessInfo {
+    /// What it is counted under: its container, or else its program.
+    pub fn group(&self) -> &str {
+        self.container.as_deref().or(self.runtime).unwrap_or(&self.name)
+    }
+
+    /// Such as "train.py (python) in trainer".
+    pub fn label(&self) -> String {
+        let mut label = match (&self.script, self.runtime) {
+            (Some(script), Some(runtime)) => format!("{script} ({runtime})"),
+            _ => self.name.clone(),
+        };
+        if let Some(c) = &self.container {
+            label += &format!(" in {c}");
+        }
+        label
+    }
 }
 
 #[derive(Default)]

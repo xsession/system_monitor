@@ -18,7 +18,19 @@ Three GitHub workflows do the work:
     git push origin v0.1.0
     ```
 
-The workflow stops if the tag and `Cargo.toml` disagree. Start it by hand from the Actions tab to build the installers without publishing.
+The workflow stops if the tag and `Cargo.toml` disagree. Before anything is published, it installs and starts the Windows installer, the `.deb` and the `.rpm`, starts the macOS build, and checks the signature of the APK. If one of them fails, there is no release.
+
+A release contains:
+
+| System | Files |
+| --- | --- |
+| Windows | `-windows-x64-setup.exe`, `-windows-x64-portable.zip` |
+| Linux | `_amd64.deb`, `.x86_64.rpm`, `-linux-x64.tar.gz` |
+| macOS | `-macos-apple-silicon.tar.gz`, `-macos-intel.tar.gz` |
+| Android | `-android.apk` |
+| All | `SHA256SUMS` |
+
+To build the installers without publishing, open the **Actions** tab, choose **Release** and press **Run workflow**. The files are then attached to that run.
 
 ## One-time setup
 

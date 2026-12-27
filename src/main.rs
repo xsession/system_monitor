@@ -501,6 +501,7 @@ fn serve(config: Config, s: Serve) -> Result<()> {
     let hub = Hub::new(config);
     hub.keep_history();
     hub.start();
+    hub.watch_network();
     system_monitor::mqtt::start(&hub);
     tokio::runtime::Runtime::new()?.block_on(async {
         let ready = |address: std::net::SocketAddr| {

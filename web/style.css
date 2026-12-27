@@ -112,6 +112,9 @@ td.n, th.n { text-align: right; white-space: nowrap; }
 td.n { font-size: 11.5px; }
 td.top, .lines.top td { vertical-align: top; }
 td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td .of { margin-left: 6px; color: var(--ink-2); font-size: 11px; }
+tr.inside td:first-child { padding-left: 22px; }
+button.fold { padding: 0; height: auto; border: 0; background: none; color: inherit; font: inherit; }
 tr.group td { background: var(--panel2); font-weight: 600; cursor: pointer; }
 tr.group td::before { content: "▾ "; color: var(--accent); }
 tr.group.shut td::before { content: "▸ "; }
@@ -203,3 +206,6 @@ body.floating td { border-color: var(--line-soft); }
   .brand { min-width: 0; } .brand h1, #page-name { display: none; }
   #status-host, #status-version, #status-poll { display: none; }
 }
+.wide { overflow-x: auto; }
+#net-programs td.n, #net-connections td.n { white-space: nowrap; }
+.finding button { margin-top: 4px; }

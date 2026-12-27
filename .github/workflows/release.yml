@@ -43,6 +43,20 @@ jobs:
           & $iscc "/DAppVersion=$env:VERSION" packaging\windows\installer.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Compress-Archive target\release\system-monitor.exe "dist\system-monitor-$env:VERSION-windows-x64-portable.zip"
+      - name: Try the installer
+        shell: pwsh
+        run: |
+          function Run($file, $arguments) {
+            $p = Start-Process $file -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode) { throw "$file ended with $($p.ExitCode)" }
+          }
+          Run "dist\system-monitor-$env:VERSION-windows-x64-setup.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER"
+          $folder = "$env:LOCALAPPDATA\Programs\System Monitor"
+          foreach ($command in "--version", "sensors") {
+            & "$folder\system-monitor.exe" $command
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Run "$folder\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
       - uses: actions/upload-artifact@v4
         with:
           name: installer-windows
@@ -68,11 +82,15 @@ jobs:
           cargo deb --no-build --output dist/
           cargo generate-rpm --output dist/
           tar -czf "dist/system-monitor-$VERSION-linux-x64.tar.gz" -C target/release system-monitor
-      - name: Try the package
+      - name: Try the packages
         run: |
           sudo apt-get install -y ./dist/*.deb
           system-monitor --version
           system-monitor sensors
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
+            dnf install -y /dist/*.rpm
+            system-monitor --version
+            system-monitor sensors'
       - uses: actions/upload-artifact@v4
         with:
           name: installer-linux
@@ -96,6 +114,11 @@ jobs:
             cargo build --locked --release --target "$target"
             tar -czf "dist/system-monitor-$VERSION-macos-${pair##*:}.tar.gz" -C "target/$target/release" system-monitor
           done
+      - name: Try the program
+        run: |
+          tar -xzf "dist/system-monitor-$VERSION-macos-apple-silicon.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/system-monitor" --version
+          "$RUNNER_TEMP/system-monitor" sensors
       - uses: actions/upload-artifact@v4
         with:
           name: installer-macos
