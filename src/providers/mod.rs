@@ -8,6 +8,7 @@ pub mod linux;
 #[cfg(not(target_os = "android"))]
 pub mod nvidia;
 pub mod remote;
+pub mod script;
 pub mod smart;
 pub mod system;
 
@@ -26,13 +27,21 @@ pub struct ProcessInfo {
     /// Percent of the whole machine, so 100 means every core is busy.
     pub cpu: f32,
     pub memory: u64,
+    /// Bytes read and written per second; None when the system does not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk: Option<f64>,
+    /// Percent of the GPU it uses most.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_memory: Option<u64>,
 }
 
 #[derive(Default)]
 pub struct Poll {
     pub readings: Vec<Reading>,
     pub notes: Vec<String>,
-    /// None means "unchanged since the previous poll".
+    /// All of them. None means "unchanged since the previous poll".
     pub processes: Option<Vec<ProcessInfo>>,
 }
 
@@ -99,6 +108,9 @@ pub fn all(config: &Config) -> Vec<Box<dyn Provider>> {
     #[cfg(windows)]
     if config.enabled("errors") {
         list.push(Box::new(Background::spawn(Duration::from_secs(60), system::whea)));
+    }
+    for s in config.script.clone() {
+        list.push(Box::new(Background::spawn(Duration::from_secs(s.seconds), move |out| script::poll(&s, out))));
     }
     for r in config.remotes.clone() {
         let every = Duration::from_millis(config.interval_ms.max(1000));

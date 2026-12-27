@@ -20,6 +20,7 @@ fn start(folder: PathBuf, token: String) -> u16 {
     let hub = Hub::new(config);
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        hub.keep_history();
         hub.start();
         let Ok(runtime) = tokio::runtime::Runtime::new() else { return };
         // Any app on the phone can reach loopback, hence the token.

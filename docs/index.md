@@ -2,7 +2,7 @@
 
 System Monitor shows what your computer's hardware is doing, checks its drivers, tests its stability and compares benchmarks. It runs on Windows, Linux, macOS and Android.
 
-The program is a single file. It reads the sensors, and serves a dashboard to your own browser at `http://127.0.0.1:8642`. Nothing is sent anywhere.
+The program is a single file. It reads the sensors, and serves a dashboard to your own browser at `http://127.0.0.1:8642`. Nothing is sent anywhere, unless you set up [notifications](alerts.md#phone-and-chat) or [Home Assistant](home-assistant.md), or [look for updates](drivers.md#look-for-updates).
 
 ## What it does
 
@@ -13,7 +13,9 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | [Graphs](graphs.md) | Plot sensors over time and export the data |
 | [Tests](benchmarks.md) | Check stability and compare settings |
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
-| [Alerts](alerts.md) | Get told when a value crosses a threshold |
+| [Health](health.md) | Find failing drives, causes of slowdowns, and what led to a crash |
+| [Home Assistant](home-assistant.md) | Show this PC's sensors in your smart home |
+| [Alerts](alerts.md) | Get told here or on your phone when something is wrong |
 | Hardware | See what the machine is made of |
 
 ## What works where

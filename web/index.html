@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>System Monitor</title>
+<meta name="theme-color" content="#131518">
 <link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -78,7 +80,7 @@
       <div class="panel bar">
         <label>Window <select id="range">
           <option value="60">1 min</option><option value="300" selected>5 min</option><option value="900">15 min</option>
-          <option value="3600">1 h</option><option value="86400">whole record</option></select></label>
+          <option value="3600">1 h</option><option value="86400">24 h</option><option value="604800">7 days</option><option value="2592000">30 days</option><option value="7776000">90 days</option></select></label>
         <label><input id="lanes" type="checkbox"> a lane each</label>
         <span class="spacer"></span>
         <label>Export <select id="export-scope"><option value="plotted">plotted sensors</option><option value="all">all sensors</option></select></label>
@@ -87,6 +89,7 @@
       </div>
       <div id="charts"></div>
       <div class="panel"><div class="body"><table id="channel-stats" class="lines"></table></div></div>
+      <div class="panel" id="then"><h2>What was running <span id="then-time"></span></h2><div class="body"><table id="then-table"></table></div></div>
     </div>
   </section>
 
@@ -134,6 +137,10 @@
       <div class="panel" id="running-panel"><h2>Now running</h2><div id="running" class="body"></div></div>
       <div class="panel"><h2>Compare <span id="compare-count"></span></h2><div class="body"><div id="comparison"></div>
         <div class="bar"><label>Over time <select id="overlay"></select></label></div><div id="overlay-chart"></div></div></div>
+      <div class="panel" id="frames-panel">
+        <div class="bar"><h2>Frame times</h2><button id="open-frames">Open recordings</button><button id="clear-frames" hidden>Clear</button><input id="frame-files" type="file" accept=".csv,text/csv" multiple hidden></div>
+        <div class="body"><p id="frames-help" class="muted">Record a game with MangoHud (Linux) or PresentMon (Windows), then open its CSV files here to see how smooth it ran. Several files are compared.</p>
+          <table id="frames" class="lines"></table><div id="frames-chart"></div><div id="frames-notes"></div></div></div>
       <div class="panel">
         <div class="bar"><h2>Runs</h2><button id="select-all">All</button><button id="select-none">None</button><span class="spacer"></span>
           <select id="report-format" aria-label="File format"></select><button id="export-reports">Export</button><button id="delete-reports" class="danger">Delete</button></div>
@@ -145,12 +152,25 @@
   <section id="drivers" class="page column" hidden>
     <div class="panel bar">
       <button id="scan" class="primary">Scan again</button>
+      <button id="find-updates" title="Asks the system's own update service and installs nothing. It can take some minutes.">Look for updates</button>
       <label><input id="only-problems" type="checkbox"> only what needs attention</label>
       <span id="driver-summary" class="muted"></span>
     </div>
     <div class="split-drivers">
-      <div class="panel"><h2>Findings</h2><div class="body" id="findings"></div></div>
+      <div class="panel"><h2>Findings</h2><div class="body"><div id="updates" hidden></div><div id="findings"></div></div></div>
       <div class="panel"><h2>Devices</h2><div class="body"><table id="driver-table" class="lines"></table></div></div>
+    </div>
+  </section>
+
+  <section id="health" class="page column" hidden>
+    <div class="panel bar">
+      <button id="check" class="primary">Check again</button>
+      <label><input id="only-trouble" type="checkbox"> without normal starts and shutdowns</label>
+      <span id="health-summary" class="muted"></span>
+    </div>
+    <div class="split-drivers">
+      <div class="panel"><h2>Condition</h2><div class="body" id="conditions"></div></div>
+      <div class="panel"><h2>Last 30 days</h2><div class="body"><table id="incidents" class="lines"></table></div></div>
     </div>
   </section>
 
@@ -160,12 +180,13 @@
       <div class="body"><table id="rules" class="lines"></table></div>
       <form id="rule-form" class="bar">
         <select name="sensor" aria-label="Sensor" required></select>
-        <select name="op" aria-label="Condition"><option value="above">goes above</option><option value="below">drops below</option></select>
+        <select name="op" aria-label="Condition"><option value="above">goes above</option><option value="below">drops below</option><option value="missing">stops reporting</option><option value="rises">grows</option><option value="stalls">stands still while hot</option></select>
         <input name="threshold" type="number" step="any" placeholder="Value" aria-label="Threshold" required>
         <label>for <input name="hold" type="number" min="0" max="86400" value="10" aria-label="Seconds" required> s</label>
         <button>Add rule</button>
       </form>
     </div>
+    <div class="panel"><div class="bar"><h2>Phone and chat</h2><span id="targets"></span><span class="spacer"></span><button id="test-notify">Send a test</button></div><div class="body" id="notify-results" hidden></div></div>
     <div class="panel"><h2>History</h2><div id="events" class="body"></div></div>
   </section>
 

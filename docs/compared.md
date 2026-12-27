@@ -9,6 +9,8 @@ System Monitor covers most of what these two programs do, on more systems, but n
 | Live sensors with lowest, highest and average | Yes |
 | Rename, correct, hide and calculate sensors | Yes, on the [Sensors](sensors.md) page |
 | Graphs, logging, alerts that start a program | Yes |
+| Alerts on a phone or in a chat | Yes, see [Alerts](alerts.md#phone-and-chat) |
+| History over weeks, with the programs that were busy | Yes, see [Graphs](graphs.md#history) |
 | Hardware inventory: CPU, board, memory modules, monitors, PCI Express, USB, sound, network | Yes, with less detail than HWiNFO |
 | Report files | HTML, plus JSON from the command line. No XML |
 | Web server with an API, Prometheus | Yes, no time limit |
@@ -18,6 +20,10 @@ System Monitor covers most of what these two programs do, on more systems, but n
 | Tray icons, shared memory for gadgets | No. Gadgets can use the [API](api.md) |
 | Motherboard chips on Windows | Through LibreHardwareMonitor. Reading them directly takes a signed kernel driver |
 | Driver problems and fixes | Yes. Neither of the two does this |
+| Drive failure signs, causes of slowdowns, crash timeline | Yes, see [Health](health.md) |
+| Frame times | Yes, from MangoHud and PresentMon [recordings](benchmarks.md#frame-times). No overlay in games |
+| Driver and firmware updates | Finds them, see [Drivers](drivers.md#look-for-updates). Does not install them |
+| Fan control | No. A fan left at a low speed after a crash can damage hardware |
 
 ## Tests
 

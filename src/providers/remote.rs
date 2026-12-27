@@ -19,13 +19,27 @@ pub fn poll(remote: &Remote, out: &mut Poll) -> bool {
     match answer.and_then(|b| serde_json::from_str(&b).map_err(|e| e.to_string())) {
         Ok(v) => {
             out.readings = parse(&remote.name, &v);
+            out.readings.push(online(&remote.name, true));
             true
         }
         Err(e) => {
+            out.readings.push(online(&remote.name, false));
             out.notes.push(format!("{} at {} does not answer: {e}", remote.name, remote.url));
             false
         }
     }
+}
+
+fn online(name: &str, yes: bool) -> Reading {
+    let value = f64::from(u8::from(yes));
+    Reading::new(
+        format!("remote/{name}/online"),
+        format!("{name}: connection"),
+        "Answers",
+        Category::Network,
+        Kind::Count,
+        value,
+    )
 }
 
 fn parse(name: &str, snapshot: &Value) -> Vec<Reading> {

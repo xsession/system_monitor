@@ -12,8 +12,14 @@ Settings are optional. Create `config.toml` here:
 # Milliseconds between readings (250 to 60000)
 interval_ms = 1000
 
-# Readings to remember for graphs
+# Readings to keep in memory for graphs
 history = 3600
+
+# Days of history to keep on disk; 0 keeps none
+history_days = 90
+
+# Whether the history and the alerts name the programs that were busy
+record_programs = true
 
 # Sources to turn off
 disable = ["smart"]
@@ -33,6 +39,8 @@ name = "nas"
 url = "http://192.168.1.20:8642"
 token = "a-long-random-secret"
 ```
+
+More settings: [phone and chat](alerts.md#phone-and-chat), [values from your own scripts](sensors.md#values-from-your-own-scripts) and [Home Assistant](home-assistant.md).
 
 A misspelled setting is reported when the program starts.
 

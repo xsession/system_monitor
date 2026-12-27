@@ -48,8 +48,9 @@ function askToken() {
 async function request(path, method = "GET", body) {
   const headers = { "X-System-Monitor": "1" };
   if (token) headers.Authorization = "Bearer " + token;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const raw = typeof body === "string";
+  if (body !== undefined) headers["Content-Type"] = raw ? "text/plain" : "application/json";
+  const r = await fetch(path, { method, headers, body: body === undefined || raw ? body : JSON.stringify(body) });
   if (r.status === 401) {
     await askToken();
     return request(path, method, body);
@@ -96,6 +97,17 @@ const act = (f) => async (event) => {
   try { await f(event); } catch (e) { fail(e); }
 };
 
+/** What an alert says about its sensor. */
+function said(a, raised) {
+  const value = format(a.kind, a.value);
+  switch (a.op) {
+    case "missing": return raised ? "stopped reporting" : "reports again";
+    case "stalls": return raised ? "stands still although it is hot" : `is fine again (${value})`;
+    case "rises": return a.threshold > 0 ? `grew from ${format(a.kind, a.threshold)} to ${value}` : `is at ${value}`;
+    default: return `is ${raised ? "" : "back "}at ${value}`;
+  }
+}
+
 // ---------------------------------------------------------------- text
 
 function format(kind, v) {
@@ -138,13 +150,14 @@ const title = (s) => `${s.device} · ${s.name}`;
 
 // ---------------------------------------------------------------- pages
 
-const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", alerts: "Alerts", hardware: "Hardware" };
+const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", health: "Health", alerts: "Alerts", hardware: "Hardware" };
 const ICONS = {
   overview: "M2 2h6v6H2zM10 2h6v3h-6zM10 7h6v9h-6zM2 10h6v6H2z",
   sensors: "M7 10.5V3.5a2 2 0 0 1 4 0v7a3.5 3.5 0 1 1-4 0zM9 6v7",
   graphs: "M2 2v14h14M4.5 12l3-4 3 2 4.5-6",
   benchmarks: "M3.5 13.5a7 7 0 1 1 11 0M9 10l3.5-4M9 10.5v.01M5 16h8",
   drivers: "M5 5h8v8H5zM7 5V2M11 5V2M7 16v-3M11 16v-3M5 7H2M5 11H2M16 7h-3M16 11h-3",
+  health: "M2 9h3.5l2-5 3 10 2-5H16",
   alerts: "M4 13V8a5 5 0 0 1 10 0v5l1.5 1.5h-13zM7.5 16.5h3",
   hardware: "M2 3h14v9H2zM6 15.5h6M9 12v3.5",
 };
@@ -164,7 +177,7 @@ function open(name) {
   }
   $("page-name").textContent = PAGES[name];
   tooltip.hide();
-  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
+  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), health: () => loadHealth(false), alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
   render();
 }
 
@@ -199,7 +212,7 @@ function renderShell() {
 
 let bannerText = "";
 function showBanner() {
-  const alerts = (snap?.alerts ?? []).map((a) => `${a.rule}: ${a.label} is at ${format(a.kind, a.value)}`);
+  const alerts = (snap?.alerts ?? []).map((a) => `${a.rule}: ${a.label} ${said(a, true)}`);
   const lines = [problem, snap?.log_error, ...alerts].filter(Boolean);
   const text = lines.join("\n");
   if (text === bannerText) return; // Do not make screen readers repeat it.
@@ -217,7 +230,7 @@ function announce(first) {
     if (announced.has(k)) continue;
     announced.add(k);
     if (!first && store.get("notify", false) && window.Notification?.permission === "granted") {
-      new Notification(a.rule, { body: `${a.label}: ${format(a.kind, a.value)}`, tag: k });
+      new Notification(a.rule, { body: `${a.label} ${said(a, true)}${a.busiest ? `\n${a.busiest.join(", ")}` : ""}`, tag: k });
     }
   }
 }
@@ -275,6 +288,19 @@ const tileNodes = new Map();
 let sparks = { tick: 0 };
 const tooHot = (s) => s.kind === "temperature" && s.value >= (s.limit ?? 95) - 5;
 
+let order = "cpu";
+/** The busiest programs, by the column the user picked. */
+function renderPrograms() {
+  const columns = [["cpu", "CPU", "load"], ["memory", "Memory", "data"], ["disk", "Disk", "throughput"], ["gpu", "GPU", "load"], ["gpu_memory", "GPU mem", "data"]]
+    .filter(([key]) => key === "cpu" || snap.processes.some((p) => p[key] !== undefined));
+  if (!columns.some(([key]) => key === order)) order = "cpu";
+  const list = [...snap.processes].sort((a, b) => (b[order] ?? -1) - (a[order] ?? -1)).slice(0, 20);
+  $("processes").replaceChildren(el("thead", {}, el("tr", {}, el("th", {}, "Program"), ...columns.map(([key, name]) =>
+    el("th", { class: "n", "aria-sort": key === order ? "descending" : "none" }, el("button", { class: "x", title: `Sort by ${name}`, onclick: () => { order = key; renderPrograms(); } }, name))))),
+  el("tbody", {}, ...list.map((p) => el("tr", { class: "data" }, el("td", { class: "name", title: `${p.name}, process ${p.pid}` }, p.name),
+    ...columns.map(([key, , kind]) => el("td", { class: `n${key === order ? " now" : ""}` }, format(kind, p[key])))))));
+}
+
 /** A small table of sensors: name, now and highest. */
 function mini(id, list, empty) {
   $(id).replaceChildren(head("Sensor", ">Now", ">Highest"), el("tbody", {}, ...(list.length ? list.map((s) => el("tr", { class: "data" },
@@ -313,12 +339,10 @@ function renderOverview() {
       el("span", {}, format("load", s.value)), el("span", { class: "muted" }, clock?.value ? String(Math.round(clock.value)) : ""));
   }));
   $("cpu-summary").textContent = threads.length ? `${threads.length} threads · ${format("load", sensor("cpu/load")?.value)}` : "";
-  $("processes").replaceChildren(head("Program", ">CPU", ">Memory"),
-    el("tbody", {}, ...snap.processes.slice(0, 20).map((p) => el("tr", { class: "data" }, el("td", { class: "name", title: `Process ${p.pid}` }, p.name),
-      el("td", { class: "n now" }, format("load", p.cpu)), el("td", { class: "n" }, format("data", p.memory))))));
+  renderPrograms();
   mini("hot", live.filter((s) => s.kind === "temperature").sort((a, b) => b.value - a.value), "No temperature sensor can be read.");
-  const order = ["power", "fan", "voltage", "current"];
-  mini("supply", live.filter((s) => order.includes(s.kind)).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)), "No such sensor can be read.");
+  const kinds = ["power", "fan", "voltage", "current"];
+  mini("supply", live.filter((s) => kinds.includes(s.kind)).sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind)), "No such sensor can be read.");
   const get = (list, key) => list.find((s) => s.id.endsWith(key))?.value;
   const cells = (list, keys) => keys.map(([key, kind]) => el("td", { class: "n" }, format(kind, get(list, key))));
   const groups = (prefix) => [...new Set(own.filter((s) => s.id.startsWith(prefix)).map((s) => s.device))].map((d) => [d, own.filter((s) => s.device === d && s.id.startsWith(prefix))]);
@@ -454,7 +478,28 @@ function colour(id, group) {
 }
 
 
+/** Times on a long axis need their date. */
+const moment = (t, seconds) => (seconds <= 86400 ? new Date(t).toLocaleTimeString()
+  : new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+
+/** The programs that were busy at the time clicked in a chart. */
+async function showThen(time) {
+  const p = await api(`api/programs?time=${Math.round(time)}`);
+  $("then").dataset.used = "1";
+  if (!p) {
+    $("then-time").textContent = new Date(time).toLocaleString();
+    $("then-table").replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "muted" }, "Nothing was recorded then."))));
+    return;
+  }
+  const minutes = p.step / 60000;
+  $("then-time").textContent = `${new Date(p.time).toLocaleString()}, average over ${minutes === 1 ? "a minute" : `${minutes} minutes`}`;
+  const gpu = p.programs.some((x) => x.gpu !== undefined);
+  $("then-table").replaceChildren(head("Program", ">CPU", ">Memory", ...(gpu ? [">GPU"] : [])), el("tbody", {}, ...p.programs.map((x) => el("tr", { class: "data" },
+    el("td", { class: "name" }, x.name), el("td", { class: "n now" }, format("load", x.cpu)), el("td", { class: "n" }, format("data", x.memory)), ...(gpu ? [el("td", { class: "n" }, format("load", x.gpu))] : [])))));
+}
+
 let graphKey = "";
+let fetched = { key: "", at: 0, data: null };
 const graphs = new Map();
 async function renderGraphs() {
   const chosen = plotted.map(sensor).filter(Boolean);
@@ -485,11 +530,18 @@ async function renderGraphs() {
   }
   if (holding && graphs.size === charts.length && [...graphs.keys()].every((k) => charts.some((c) => c.key === k)) && graphs.heldRange === $("range").value) return;
   graphs.heldRange = $("range").value;
-  const data = await api("api/history", "POST", { ids: chosen.map((s) => s.id), seconds: Number($("range").value) });
+  if (!$("then").dataset.used) $("then-table").replaceChildren(el("tbody", {}, el("tr", {}, el("td", { class: "muted" }, "Click in a chart to see which programs were busy at that time."))));
+  const seconds = Number($("range").value), ids = chosen.map((s) => s.id), key = seconds + ids.join("\n");
+  // Long ranges gain a point a minute, so asking every second would be a waste.
+  if (seconds <= 3600 || fetched.key !== key || Date.now() - fetched.at > 60000) {
+    const answer = await api("api/history", "POST", { ids, seconds });
+    fetched = { key, at: Date.now(), data: answer };
+  }
+  const data = fetched.data;
   if (page !== "graphs") return;
   for (const [k, g] of graphs) if (!charts.some((c) => c.key === k)) { g.root.remove(); graphs.delete(k); }
   if (!graphs.size) $("charts").replaceChildren();
-  const height = Math.max(lanes ? 90 : 150, Math.floor(($("graphs").clientHeight - 130 - 24 * chosen.length) / charts.length) - 60);
+  const height = Math.max(lanes ? 90 : 150, Math.floor(($("graphs").clientHeight - 210 - 24 * chosen.length) / charts.length) - 60);
   for (const c of charts) {
     let g = graphs.get(c.key);
     if (!g) {
@@ -500,21 +552,21 @@ async function renderGraphs() {
       $("charts").append(g.root);
     }
     if (g.chart?.isBusy()) continue; // Hold still while someone reads the values.
-    g.series = c.sensors.map((s) => ({ name: title(s), color: css(`--s${colours.get(s.id)}`), values: data.series[s.id] ?? [] }));
+    g.series = c.sensors.map((s) => ({ name: title(s), color: css(`--s${colours.get(s.id)}`), values: data.series[s.id] ?? [], low: data.low?.[s.id], high: data.high?.[s.id] }));
     g.title = c.sensors.length === 1 ? title(c.sensors[0]) : KINDS[c.kind];
     g.root.querySelector("h2").textContent = g.title;
     const limits = new Set(c.sensors.map((s) => s.limit));
     const limit = limits.size === 1 && c.sensors[0].limit !== null ? { name: "Limit", value: c.sensors[0].limit } : null;
     g.chart = lineChart(g.host, {
-      times: data.times, series: g.series, limit, label: `${g.title} over time`, format: (v) => format(c.kind, v), height: Math.min(height, 420),
+      times: data.times, series: g.series, limit, label: `${g.title} over time`, time: (t) => moment(t, seconds), onpick: (t) => showThen(t).catch(fail), format: (v) => format(c.kind, v), height: Math.min(height, 420),
       zero: ["load", "level", "throughput", "fan", "power", "count"].includes(c.kind), binary: ["data", "throughput"].includes(c.kind),
     });
     g.legend.replaceChildren(...(g.series.length > 1 ? g.series.map((s) => el("span", {}, el("i", { class: "key", style: `background:${s.color}` }), s.name)) : []));
     g.legend.hidden = g.series.length < 2;
   }
   $("channel-stats").replaceChildren(head("In the window shown", ">Smallest", ">Largest", ">Swing", ">Mean", ">Points"), el("tbody", {}, ...chosen.map((s) => {
-    const v = (data.series[s.id] ?? []).filter((x) => x !== null), f = (x) => format(s.kind, x);
-    const [low, high] = [Math.min(...v), Math.max(...v)];
+    const known = (list) => (list?.[s.id] ?? []).filter((x) => x !== null), v = known(data.series), f = (x) => format(s.kind, x);
+    const [low, high] = [Math.min(...v, ...known(data.low)), Math.max(...v, ...known(data.high))];
     return el("tr", { class: "data" }, el("td", {}, el("i", { class: "key", style: `background:var(--s${colours.get(s.id)})` }), title(s)),
       ...(v.length ? [f(low), f(high), f(high - low), f(v.reduce((a, b) => a + b, 0) / v.length), String(v.length)] : ["–", "–", "–", "–", "0"]).map((t) => el("td", { class: "n" }, t)));
   })));
@@ -764,6 +816,39 @@ async function renderOverlay() {
     time: (t) => `${Math.round(t / 1000)} s` });
 }
 
+// ---------------------------------------------------------------- frame times
+
+let recordings = [];
+async function openFrames(files) {
+  for (const file of files) {
+    try { recordings.push({ file: file.name, ...await api("api/frames", "POST", await file.text()) }); }
+    catch (e) { throw new Error(`${file.name}: ${e.message}`); }
+    finally { renderFrames(); }
+  }
+}
+
+function renderFrames() {
+  $("clear-frames").hidden = $("frames").hidden = !recordings.length;
+  $("frames-help").hidden = recordings.length > 0;
+  const fps = (v) => v.toFixed(v >= 100 ? 0 : 1), ms = (v) => `${v.toFixed(1)} ms`;
+  const extra = [...new Set(recordings.flatMap((r) => r.others.map((o) => o.name)))];
+  $("frames").replaceChildren(
+    head("Recording", ">Length", ">Average FPS", ">1 % low", ">0.1 % low", ">Median", ">99 %", ">Worst", ">Stutters", ...extra.map((n) => ">" + n)),
+    el("tbody", {}, ...recordings.map((r, i) => el("tr", { class: "data" },
+      el("td", {}, el("i", { class: "key", style: `background:var(--s${i % 8 + 1})` }), r.program ?? r.file, el("small", {}, `${r.program ? `${r.file}, ` : ""}${r.frames} frames`)),
+      ...[format("duration", r.seconds), fps(r.average_fps), fps(r.low1_fps), fps(r.low01_fps), ms(r.median_ms), ms(r.p99_ms), ms(r.worst_ms), String(r.stutters)].map((t) => el("td", { class: "n" }, t)),
+      ...extra.map((n) => r.others.find((o) => o.name === n)).map((o) => el("td", { class: "n" }, o ? `${o.mean.toFixed(0)} ${o.unit}` : "–"))))));
+  // One chart per recording, all to the same scale of time.
+  $("frames-chart").replaceChildren();
+  for (const [i, r] of recordings.entries()) {
+    const host = el("div", {});
+    $("frames-chart").append(el("h3", {}, `${r.program ?? r.file}, slowest frames over time`), host);
+    if (page === "benchmarks") lineChart(host, { times: r.times.map((t) => t * 1000), series: [{ name: "Slowest frame", color: css(`--s${i % 8 + 1}`), values: r.high }],
+      limit: null, label: `Frame time of ${r.program ?? r.file}`, time: (t) => `${(t / 1000).toFixed(1)} s`, format: ms, height: 150, zero: true });
+  }
+  $("frames-notes").replaceChildren(...recordings.flatMap((r) => r.notes.map((n) => el("p", { class: "note" }, `${r.program ?? r.file}: ${n}`))));
+}
+
 // ---------------------------------------------------------------- drivers
 
 let driverReport = null;
@@ -809,12 +894,58 @@ function renderDrivers() {
       el("td", {}, ...d.problems.map((p) => el("div", {}, p)), ...fixList(d.fixes))))));
 }
 
+/** Asks for newer drivers and firmware. Only on request, because it can go online. */
+async function findUpdates() {
+  const host = $("updates");
+  $("find-updates").disabled = true;
+  host.hidden = false;
+  host.replaceChildren(el("h3", {}, "Updates"), el("p", { class: "muted" }, "Asking the system's update service…"));
+  try {
+    const u = await api("api/updates", "POST");
+    host.replaceChildren(el("h3", {}, "Updates"),
+      ...(u.updates.length ? u.updates.map((f) => el("div", { class: `finding ${DRIVER[f.status][0]}` }, badge([...DRIVER[f.status].slice(0, 2), f.title]), el("p", {}, f.detail), ...fixList(f.fixes)))
+        : [el("p", {}, "No updates are offered.")]),
+      ...u.notes.map((n) => el("p", { class: "note" }, n)));
+  } catch (e) { host.hidden = true; throw e; } finally { $("find-updates").disabled = false; }
+}
+
+// ---------------------------------------------------------------- health
+
+let health = null;
+async function loadHealth(again) {
+  if (health && !again) return renderHealth();
+  $("check").disabled = true;
+  $("health-summary").textContent = "Reading the logs…";
+  try { health = await api("api/health"); } catch (e) { $("health-summary").textContent = ""; throw e; } finally { $("check").disabled = false; }
+  renderHealth();
+}
+
+const INCIDENTS = { restart: "Restart", power: "Power", hardware: "Hardware", driver: "Driver", program: "Program" };
+function renderHealth() {
+  if (!health) return;
+  const bad = (x) => ["failed", "missing", "warning"].includes(x.status);
+  const tone = (x) => [...(x.status === "failed" ? ["critical", "✕"] : DRIVER[x.status].slice(0, 2))];
+  const part = (name, list) => (list.length ? [el("h3", {}, name), ...list.map((f) => el("div", { class: `finding ${DRIVER[f.status][0]}` }, badge([...tone(f), f.title]), el("p", {}, f.detail), ...fixList(f.fixes)))] : []);
+  $("conditions").replaceChildren(...part("Drives", health.drives), ...part("Speed", health.slowdowns), ...part("Setup", health.setup), ...part("Services", health.services),
+    ...health.notes.map((n) => el("p", { class: "note" }, n)));
+  const restarts = health.incidents.filter((i) => i.kind === "restart").length;
+  const n = [...health.drives, ...health.slowdowns, ...health.setup, ...health.services].filter(bad).length;
+  $("health-summary").textContent = `Checked ${new Date(health.time).toLocaleTimeString()} · ${n ? `${n} to look at` : "nothing to look at"} · ${restarts ? `${restarts} unexpected restart${restarts === 1 ? "" : "s"}` : "no unexpected restarts found"}`;
+  const list = health.incidents.filter((i) => !$("only-trouble").checked || i.kind !== "power");
+  $("incidents").replaceChildren(head("Time", "Kind", "What happened"), el("tbody", {}, ...(list.length ? list.map((i) => el("tr", { class: "data" },
+    el("td", { class: "mono", style: "white-space:nowrap" }, new Date(i.time).toLocaleString()), el("td", {}, INCIDENTS[i.kind]),
+    el("td", {}, bad(i) ? badge([...tone(i), i.title]) : i.title, i.count > 1 ? ` (${i.count} times)` : null, i.detail ? el("small", {}, i.detail) : null)))
+    : [el("tr", {}, el("td", { colSpan: 3, class: "muted" }, "Nothing is on record."))])));
+}
+
 // ---------------------------------------------------------------- alerts
 
 let rules = [];
 async function loadAlerts() {
   const a = await api("api/alerts");
   rules = a.rules;
+  $("targets").textContent = a.targets.length ? a.targets.join(", ") : "None yet. Add a [[notify]] entry to the settings file to get alerts on your phone.";
+  $("test-notify").hidden = !a.targets.length;
   const choice = form2.elements.sensor.value;
   form2.elements.sensor.replaceChildren(el("option", { value: "" }, "Sensor…"), ...(snap?.sensors ?? []).filter((s) => !s.hidden).map((s) => el("option", { value: s.id }, title(s))));
   form2.elements.sensor.value = choice;
@@ -826,13 +957,13 @@ async function loadAlerts() {
     el("tbody", {}, ...rules.map((r, i) => el("tr", {},
       el("td", {}, el("input", { type: "checkbox", checked: r.enabled, "aria-label": `Use ${r.name}`, onchange: act((e) => saveRules(rules.map((x, j) => (j === i ? { ...x, enabled: e.target.checked } : x)))) })),
       el("td", {}, r.name), el("td", {}, what(r)),
-      el("td", {}, `${r.op} ${format(kind(r), r.threshold)} for ${r.hold_secs} s`),
+      el("td", {}, r.op === "missing" ? `silent for ${r.hold_secs} s` : r.op === "rises" ? "whenever it grows" : r.op === "stalls" ? `stands still while hot for ${r.hold_secs} s` : `${r.op} ${format(kind(r), r.threshold)} for ${r.hold_secs} s`),
       el("td", {}, el("button", { class: "x", onclick: act(() => saveRules(rules.filter((_, j) => j !== i))) }, "Delete"))))));
   $("events").replaceChildren(a.events.length
     ? el("table", {}, el("tbody", {}, ...a.events.map((e) => el("tr", {}, el("td", {}, new Date(e.time).toLocaleString()),
       el("td", {}, badge(e.raised ? ["critical", "!", "Raised"] : ["good", "✓", "Cleared"])), el("td", {}, e.rule),
-      el("td", {}, `${e.label}: ${format(e.kind, e.value)}`)))))
-    : el("p", { class: "empty" }, "No alerts since the monitor started."));
+      el("td", {}, `${e.label} ${said(e, e.raised)}`, e.busiest ? el("small", {}, `Busiest: ${e.busiest.join(", ")}`) : null)))))
+    : el("p", { class: "empty" }, "No alerts so far."));
 }
 async function saveRules(next) {
   try { await api("api/alerts", "PUT", next); } finally { await loadAlerts(); }
@@ -959,12 +1090,29 @@ $("delete-reports").onclick = act(async () => {
 
 $("scan").onclick = act(() => loadDrivers(true));
 $("only-problems").onchange = renderDrivers;
+$("find-updates").onclick = act(findUpdates);
+$("open-frames").onclick = () => $("frame-files").click();
+$("frame-files").onchange = act(async (e) => { const files = [...e.target.files]; e.target.value = ""; await openFrames(files); });
+$("clear-frames").onclick = () => { recordings = []; renderFrames(); };
+$("check").onclick = act(() => loadHealth(true));
+$("only-trouble").onchange = renderHealth;
+$("test-notify").onclick = act(async () => {
+  $("test-notify").disabled = true;
+  try {
+    const results = await api("api/notify/test", "POST");
+    $("notify-results").hidden = false;
+    $("notify-results").replaceChildren(...results.map((r) => el("p", {}, badge(r.error ? ["critical", "✕", `${r.target}: ${r.error}`] : ["good", "✓", `${r.target}: sent`]))));
+  } finally { $("test-notify").disabled = false; }
+});
+form2.elements.op.onchange = () => { const gone = ["missing", "rises", "stalls"].includes(form2.elements.op.value); form2.elements.threshold.hidden = gone; form2.elements.threshold.required = !gone; };
 form2.addEventListener("submit", act(async () => {
   const f = form2.elements, s = sensor(f.sensor.value);
   if (!s) throw new Error("Choose a sensor first.");
-  const rule = { name: `${s.name} ${f.op.value} ${format(s.kind, Number(f.threshold.value))}`, sensor: s.id, op: f.op.value, threshold: Number(f.threshold.value), hold_secs: Number(f.hold.value), enabled: true };
+  const gone = ["missing", "rises", "stalls"].includes(f.op.value);
+  const rule = { name: gone ? `${s.name} ${f.op.selectedOptions[0].textContent}` : `${s.name} ${f.op.value} ${format(s.kind, Number(f.threshold.value))}`, sensor: s.id, op: f.op.value, threshold: Number(f.threshold.value), hold_secs: Number(f.hold.value), enabled: true };
   await saveRules([...rules, rule]);
   form2.reset();
+  form2.elements.op.onchange();
 }));
 $("notify").checked = store.get("notify", false);
 $("notify").onchange = act(async (e) => {

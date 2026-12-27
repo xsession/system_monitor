@@ -1,9 +1,10 @@
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
 pub fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
@@ -12,8 +13,20 @@ pub fn now_ms() -> u64 {
 /// Run a helper program with a deadline and return its stdout. The exit status
 /// is ignored on purpose: smartctl, for one, reports findings through it.
 pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
+    Ok(exec(program, args, None, timeout)?.stdout)
+}
+
+pub struct Finished {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Run a helper program with a deadline, giving it `input` to read.
+pub fn exec(program: &str, args: &[&str], input: Option<&str>, timeout: Duration) -> Result<Finished> {
     let mut command = Command::new(program);
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     command.env("LC_ALL", "C");
     #[cfg(windows)]
     {
@@ -22,16 +35,16 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command.spawn().with_context(|| format!("could not start {program}"))?;
-    let mut stdout = child.stdout.take().context("no stdout")?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.read_to_end(&mut bytes);
-        String::from_utf8_lossy(&bytes).into_owned()
-    });
+    let stdout = collect(child.stdout.take().context("no stdout")?);
+    let stderr = collect(child.stderr.take().context("no stderr")?);
+    if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A program that quits without reading shows in its exit status.
+        let _ = stdin.write_all(text.as_bytes());
+    }
     let started = Instant::now();
-    loop {
-        if child.try_wait()?.is_some() {
-            break;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
         }
         if started.elapsed() > timeout {
             let _ = child.kill();
@@ -39,8 +52,17 @@ pub fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
             bail!("{program} did not finish within {} s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(10));
-    }
-    reader.join().map_err(|_| anyhow::anyhow!("could not read the output of {program}"))
+    };
+    let text = |t: JoinHandle<String>| t.join().map_err(|_| anyhow!("could not read the output of {program}"));
+    Ok(Finished { success: status.success(), stdout: text(stdout)?, stderr: text(stderr)? })
+}
+
+fn collect(mut from: impl Read + Send + 'static) -> JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = from.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
 }
 
 /// Contents of a small text file (sysfs, procfs), trimmed. None if unreadable or empty.

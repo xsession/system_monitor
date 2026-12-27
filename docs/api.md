@@ -7,12 +7,17 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | Request | Purpose |
 | --- | --- |
 | `GET /api/snapshot` | All sensors, busiest programs, active alerts, running test |
-| `POST /api/history` | Past readings: `{"ids": [...], "seconds": 300}` |
+| `POST /api/history` | Past readings: `{"ids": [...], "seconds": 300}`. Over an hour, `low` and `high` hold the extremes |
+| `GET /api/programs?time=<ms>` | The busiest programs at a time, in milliseconds since 1970 |
+| `GET /api/health` | Drives, slowdowns, services and the last 30 days |
 | `POST /api/export` | The same as a file: add `"format"`. An empty `ids` means all sensors |
 | `GET /api/info` | Hardware description |
 | `GET /api/drivers` | Latest driver scan |
 | `POST /api/drivers/scan` | Scan again |
 | `GET /api/alerts`, `PUT /api/alerts` | Read events and rules; replace the rules |
+| `POST /api/updates` | Look for driver and firmware updates. Can take minutes |
+| `POST /api/frames` | Judge a frame time recording; the CSV file is the body |
+| `POST /api/notify/test` | Send a test message to every phone and chat |
 | `POST /api/log/start`, `POST /api/log/stop` | CSV logging |
 | `POST /api/stats/reset` | Reset lowest, highest and average |
 | `GET /api/tuning`, `PUT /api/tuning` | Sensor names, corrections, hidden and calculated sensors |

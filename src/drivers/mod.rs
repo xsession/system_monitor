@@ -80,7 +80,7 @@ impl Device {
 }
 
 /// A problem with the driver setup as a whole rather than one device.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Finding {
     pub title: String,
     pub status: Status,

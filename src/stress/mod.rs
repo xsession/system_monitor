@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::diary::{self, Entry};
 use crate::hub::Hub;
 use crate::model::{Category, Kind, Reading};
 use crate::util::now_ms;
@@ -800,6 +801,12 @@ impl Runner {
         let started = now_ms();
         let (mut tick, readings) = self.hub.current();
         let available = readings.iter().find(|r| r.id == "memory/available").map_or(0, |r| r.value as u64);
+        // If the PC goes down now, the crash timeline can tell why.
+        let own = &self.hub.config.data_dir;
+        let loads = config.test != Test::Monitor;
+        if loads && let Err(e) = diary::append(own, &Entry::TestStart { time: started, name: config.describe() }) {
+            eprintln!("Could not note the start of the test: {e:#}");
+        }
         let mut watch = Watch::new(config.clone());
         let clock = Instant::now();
         let mut stopped: Option<(Outcome, String)> = watch.observe(&readings, clock).map(|r| (Outcome::Overheated, r));
@@ -834,6 +841,9 @@ impl Runner {
         let ran_seconds = clock.elapsed().as_secs_f64();
         control.stop.store(true, Relaxed);
         let _ = runs.join();
+        if loads {
+            let _ = diary::append(own, &Entry::TestEnd { started });
+        }
 
         let workers = worker_reports(&control);
         let errors: u64 = workers.iter().map(|w| w.errors).sum();

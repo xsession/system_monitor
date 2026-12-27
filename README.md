@@ -1,12 +1,14 @@
 # System Monitor
 
-Shows what your computer's hardware is doing, checks its drivers, tests its stability and compares benchmarks. One small program for Windows, Linux and macOS, plus an Android app. The dashboard opens in your browser and nothing leaves your machine.
+Shows what your computer's hardware is doing, checks its drivers, tests its stability and compares benchmarks. One small program for Windows, Linux and macOS, plus an Android app. The dashboard opens in your browser and nothing leaves your machine unless you set up notifications or Home Assistant, or look for updates.
 
 - **Sensors:** temperatures, clocks, voltages, power, fans, load, memory, drives, network and battery, with lowest, highest and average values
 - **Graphs and export:** plot any sensors together; save data as CSV, Excel, JSON, JSON Lines, TSV, Markdown or HTML, and charts as PNG or SVG
 - **Tests and benchmarks:** CPU, Linpack, RAM, GPU, GPU memory and drive tests that verify every result, stop at a temperature limit, run on a schedule, and compare runs with different settings
 - **Driver scan:** which device uses which driver and version, what is wrong, and how to fix it
-- **Alerts and logging:** thresholds on any sensor, CSV logs, a Prometheus endpoint, sensors of other PCs
+- **Health:** drives that are about to fail, what slows the PC down, what is set up badly, and what happened before a crash
+- **Home Assistant and your own scripts:** send sensors over MQTT, and add values from any program
+- **Alerts and logging:** thresholds on any sensor, messages to your phone or chat, months of history, CSV logs, a Prometheus endpoint, sensors of other PCs
 
 ## Start
 

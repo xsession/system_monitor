@@ -46,3 +46,17 @@ system-monitor drivers --problems
 ```
 
 `--json` prints the full result for scripts.
+
+## Look for updates
+
+**Look for updates** on the Drivers page, or `system-monitor updates`, asks the system's own update service for newer drivers and firmware. It never installs anything, and it only runs when you ask.
+
+| System | Source | Goes online |
+| --- | --- | --- |
+| Windows | Windows Update, including optional drivers. Can take some minutes | Yes, to Microsoft |
+| Linux | fwupd for firmware; apt or pacman for driver packages | No, it uses the lists your system fetched last |
+| macOS | Software Update | Yes, to Apple |
+
+Windows Update is often behind the makers of graphics cards. System Monitor does not look at their sites, because NVIDIA's terms forbid automated access.
+
+Firmware updates can go wrong. Keep the PC plugged in, and do not switch it off meanwhile.

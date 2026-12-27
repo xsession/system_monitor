@@ -1,6 +1,6 @@
 //! Owns the providers, polls them on one thread, and keeps statistics and history.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -10,9 +10,12 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 use crate::alerts::{self, Engine, Event, Rule};
+use crate::archive::{self, Archive, Programs, Recorder, Span};
 use crate::config::Config;
+use crate::diary::{self, SleepWatch};
 use crate::logger::CsvLog;
 use crate::model::{Category, Kind, Reading};
+use crate::notify::Notifier;
 use crate::providers::{self, Poll, ProcessInfo, Provider};
 use crate::tuning::Tuning;
 use crate::util::now_ms;
@@ -66,11 +69,19 @@ pub struct Snapshot {
     pub log_error: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct History {
     pub times: Vec<u64>,
     pub series: HashMap<String, Vec<Option<f32>>>,
+    /// Extremes behind each value, when it stands for a longer time.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub low: HashMap<String, Vec<Option<f32>>>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub high: HashMap<String, Vec<Option<f32>>>,
 }
+
+/// How long a history request is still answered second by second.
+const LIVE_SECONDS: u64 = 3600;
 
 #[derive(Default)]
 struct State {
@@ -90,6 +101,13 @@ pub struct Hub {
     state: Mutex<State>,
     alerts: Mutex<Engine>,
     tuning: Mutex<Tuning>,
+    recorder: Mutex<Option<Recorder>>,
+    archive: Archive,
+    archive_error: Mutex<Option<String>>,
+    notifier: Notifier,
+    /// What is wrong with a service that runs beside the polling.
+    problems: Mutex<BTreeMap<&'static str, String>>,
+    sleep: Mutex<SleepWatch>,
     stop: AtomicBool,
 }
 
@@ -115,6 +133,12 @@ impl Hub {
             Err(_) => Tuning::default(),
         };
         Arc::new(Self {
+            recorder: Mutex::default(),
+            archive: Archive::new(&config.data_dir),
+            archive_error: Mutex::default(),
+            notifier: Notifier::new(&config.notify),
+            problems: Mutex::default(),
+            sleep: Mutex::default(),
             config,
             state: Mutex::default(),
             alerts: Mutex::new(Engine::new(rules)),
@@ -142,6 +166,68 @@ impl Hub {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(r) = lock(&self.recorder).as_mut() {
+            r.flush();
+        }
+    }
+
+    /// Keep readings and alerts on disk from now on. For the program that runs
+    /// all the time, not for one-off commands.
+    pub fn keep_history(&self) {
+        if self.config.history_days == 0 {
+            return;
+        }
+        match Recorder::open(&self.config.data_dir, self.config.history_days) {
+            Ok(r) => *lock(&self.recorder) = Some(r),
+            Err(e) => {
+                *lock(&self.archive_error) = Some(format!("The history is not being kept: {e:#}"));
+                return;
+            }
+        }
+        let path = self.config.data_dir.join("events.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.len() > 2000 {
+            // Growing counts stay, so that nothing is reported twice.
+            let (old, new) = lines.split_at(lines.len() - 1000);
+            let kept: Vec<&str> = old.iter().filter(|l| l.contains("\"op\":\"rises\"")).chain(new).copied().collect();
+            let _ = std::fs::write(&path, kept.join("\n") + "\n");
+        }
+        lock(&self.alerts).restore(lines.iter().filter_map(|l| serde_json::from_str(l).ok()));
+        let dir = self.config.data_dir.clone();
+        std::thread::spawn(move || {
+            diary::trim(&dir);
+            if let Err(e) = diary::note_drivers(&dir, &crate::drivers::scan().devices, now_ms()) {
+                eprintln!("Could not note the driver versions: {e:#}");
+            }
+        });
+    }
+
+    /// Show or clear a problem on the Overview page.
+    pub fn set_problem(&self, of: &'static str, problem: Option<String>) {
+        let mut list = lock(&self.problems);
+        match problem {
+            Some(p) => list.insert(of, p),
+            None => list.remove(of),
+        };
+    }
+
+    pub fn archive(&self) -> &Archive {
+        &self.archive
+    }
+
+    pub fn notifier(&self) -> &Notifier {
+        &self.notifier
+    }
+
+    /// Which programs were busy at that time.
+    pub fn programs(&self, time: u64) -> Option<Programs> {
+        if let Some(now) = lock(&self.recorder).as_ref().map(Recorder::current)
+            && (now.time..now.time + now.step).contains(&time)
+        {
+            return Some(now);
+        }
+        self.archive.programs(time)
     }
 
     fn poll(&self, providers: &mut [Box<dyn Provider>]) {
@@ -149,15 +235,33 @@ impl Hub {
         for p in providers.iter_mut() {
             p.poll(&mut poll);
         }
-        self.ingest(now_ms(), poll);
+        let now = now_ms();
+        if lock(&self.recorder).is_some() {
+            let charge = poll.readings.iter().find(|r| r.id == "battery/0/charge").map(|r| r.value);
+            if let Some(slept) = lock(&self.sleep).poll(now, diary::asleep(), charge)
+                && let Err(e) = diary::append(&self.config.data_dir, &slept)
+            {
+                eprintln!("Could not note that the PC slept: {e:#}");
+            }
+        }
+        self.ingest(now, poll);
     }
 
     pub(crate) fn ingest(&self, now: u64, mut poll: Poll) {
         lock(&self.tuning).apply(&mut poll.readings);
         poll.readings.retain(|r| r.value.is_finite());
-        for event in lock(&self.alerts).evaluate(now, &poll.readings) {
-            self.notify(&event);
+        let fired = lock(&self.alerts).evaluate(now, &poll.readings);
+        if !fired.is_empty() {
+            let busiest = busiest(poll.processes.as_deref().unwrap_or(&lock(&self.state).processes));
+            for mut event in fired {
+                if event.raised && self.config.record_programs && !event.sensor.starts_with("remote/") {
+                    event.busiest = busiest.clone();
+                    lock(&self.alerts).explain(&event);
+                }
+                self.notify(&event);
+            }
         }
+        self.record(now, &poll);
         let capacity = self.config.history;
         let mut guard = lock(&self.state);
         let state = &mut *guard;
@@ -205,7 +309,7 @@ impl Hub {
         }
         state.notes = poll.notes;
         if let Some(p) = poll.processes {
-            state.processes = p;
+            state.processes = trim(p);
         }
         if let Some(log) = &mut state.log
             && let Err(e) = log.append(now, &poll.readings)
@@ -215,7 +319,31 @@ impl Hub {
         }
     }
 
+    fn record(&self, now: u64, poll: &Poll) {
+        let mut guard = lock(&self.recorder);
+        let Some(recorder) = guard.as_mut() else { return };
+        let mut seen = HashSet::new();
+        // Two providers may use one id; the first wins, as in the live view.
+        let readings: Vec<&Reading> = poll.readings.iter().filter(|r| seen.insert(r.id.as_str())).collect();
+        let result = recorder.add(now, &readings, poll.processes.as_deref().filter(|_| self.config.record_programs));
+        let mut error = lock(&self.archive_error);
+        match result {
+            Err(e) => *error = Some(format!("The history could not be saved: {e:#}")),
+            Ok(()) if now % 60_000 < self.config.interval_ms => *error = None,
+            Ok(()) => {}
+        }
+    }
+
     fn notify(&self, event: &Event) {
+        self.notifier.send(event);
+        if lock(&self.recorder).is_some()
+            && let Ok(mut line) = serde_json::to_vec(event)
+        {
+            line.push(b'\n');
+            let path = self.config.data_dir.join("events.jsonl");
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+            let _ = file.and_then(|mut f| std::io::Write::write_all(&mut f, &line));
+        }
         let Some(command) = &self.config.alert_command else { return };
         let spawned = std::process::Command::new(command)
             .env("SYSTEM_MONITOR_STATE", if event.raised { "raised" } else { "cleared" })
@@ -261,7 +389,17 @@ impl Hub {
             interval_ms: self.config.interval_ms,
             sensors,
             processes: state.processes.clone(),
-            notes: state.notes.clone(),
+            notes: {
+                let kept = lock(&self.archive_error).clone();
+                state
+                    .notes
+                    .iter()
+                    .cloned()
+                    .chain(kept)
+                    .chain(self.notifier.problems())
+                    .chain(lock(&self.problems).values().cloned())
+                    .collect()
+            },
             alerts,
             logging: state.log.as_ref().map(|l| LogStatus { path: l.path().into(), rows: l.rows }),
             log_error: state.log_error.clone(),
@@ -286,7 +424,48 @@ impl Hub {
                 Some((id.clone(), e.history.iter().skip(skip).map(|v| v.is_finite().then_some(*v)).collect()))
             })
             .collect();
-        History { times: state.times.iter().skip(skip).copied().collect(), series }
+        History { times: state.times.iter().skip(skip).copied().collect(), series, ..Default::default() }
+    }
+
+    /// Like `history`, but older readings come from the disk. `points` asks for
+    /// about that many rows, for a chart.
+    pub fn record_of(&self, ids: &[String], seconds: u64, points: Option<usize>) -> History {
+        let live = self.history(ids, seconds.min(LIVE_SECONDS));
+        let now = now_ms();
+        let from = now.saturating_sub(seconds.saturating_mul(1000));
+        let first = live.times.first().copied().unwrap_or(now);
+        let mean = |s: Vec<Option<Span>>| s.into_iter().map(|v| v.map(|v| v[1])).collect::<Vec<_>>();
+        if seconds <= LIVE_SECONDS {
+            // Fill in what happened before this program was started.
+            let mut old = match first.saturating_sub(from) > 2 * archive::MINUTE {
+                true => self.archive.query(ids, from, first, now, points),
+                false => return live,
+            };
+            if old.times.is_empty() {
+                return live;
+            }
+            if points.is_some() && old.times.last().is_some_and(|t| first > t + 2 * archive::MINUTE) {
+                old.times.push(first - 1);
+                old.series.values_mut().for_each(|s| s.push(None));
+            }
+            let mut series = live.series;
+            for (id, new) in &mut series {
+                let mut all = mean(old.series.remove(id).unwrap_or_else(|| vec![None; old.times.len()]));
+                all.append(new);
+                *new = all;
+            }
+            old.times.extend(live.times);
+            return History { times: old.times, series, ..Default::default() };
+        }
+        let old = self.archive.query(ids, from, now, now, points);
+        if old.times.is_empty() {
+            return self.history(ids, seconds);
+        }
+        let pick = |n: usize| {
+            let one = |s: &Vec<Option<Span>>| s.iter().map(|v| v.map(|v| v[n])).collect();
+            old.series.iter().map(|(id, s)| (id.clone(), one(s))).collect()
+        };
+        History { series: pick(1), low: pick(0), high: pick(2), times: old.times }
     }
 
     pub fn reset_stats(&self) {
@@ -352,6 +531,33 @@ impl Hub {
         lock(&self.alerts).set_rules(rules);
         Ok(())
     }
+}
+
+/// Keep the processes at the top of any column, busiest first.
+fn trim(mut list: Vec<ProcessInfo>) -> Vec<ProcessInfo> {
+    let mut keep: HashSet<u32> = HashSet::new();
+    let mut top = |list: &mut Vec<ProcessInfo>, key: fn(&ProcessInfo) -> f64| {
+        list.sort_by(|a, b| key(b).total_cmp(&key(a)));
+        keep.extend(list.iter().take(30).filter(|p| key(p) > 0.0).map(|p| p.pid));
+    };
+    top(&mut list, |p| p.gpu.unwrap_or(0.0).into());
+    top(&mut list, |p| p.gpu_memory.unwrap_or(0) as f64);
+    top(&mut list, |p| p.disk.unwrap_or(0.0));
+    top(&mut list, |p| p.memory as f64);
+    top(&mut list, |p| p.cpu.into());
+    list.retain(|p| keep.contains(&p.pid));
+    list
+}
+
+/// The three programs using the processor most, such as "firefox 34 %".
+fn busiest(list: &[ProcessInfo]) -> Vec<String> {
+    let mut total: HashMap<&str, f32> = HashMap::new();
+    for p in list {
+        *total.entry(&p.name).or_default() += p.cpu;
+    }
+    let mut total: Vec<_> = total.into_iter().filter(|(_, cpu)| *cpu >= 2.0).collect();
+    total.sort_by(|a, b| b.1.total_cmp(&a.1));
+    total.into_iter().take(3).map(|(name, cpu)| format!("{name} {cpu:.0} %")).collect()
 }
 
 #[cfg(test)]

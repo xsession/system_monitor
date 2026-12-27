@@ -47,6 +47,30 @@ enum Command {
         #[arg(long)]
         problems: bool,
     },
+    /// Judge the drives, explain slowdowns, and list recent crashes
+    Health {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask the system for newer drivers and firmware, without installing any
+    Updates {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Judge frame times recorded by MangoHud or PresentMon
+    Frames {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a test message to every phone and chat in the settings
+    NotifyTest,
+    /// Start the monitor when you sign in
+    Autostart {
+        #[arg(value_enum, default_value = "status")]
+        state: Switch,
+    },
     /// Describe the hardware
     Info {
         #[arg(long)]
@@ -99,6 +123,14 @@ enum Command {
     },
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Switch {
+    On,
+    Off,
+    /// Only tell which it is
+    Status,
+}
+
 #[derive(Parser)]
 struct Serve {
     #[arg(long, default_value = "127.0.0.1")]
@@ -111,6 +143,9 @@ struct Serve {
     /// Do not open the browser
     #[arg(long)]
     no_open: bool,
+    /// Run without a console window (Windows)
+    #[arg(long)]
+    background: bool,
 }
 
 #[derive(clap::Args)]
@@ -257,6 +292,87 @@ fn run() -> Result<ExitCode> {
                 print_drivers(&mut out, &report, count)?;
             }
         }
+        Command::Health { json } => {
+            let hub = started(config, false);
+            // Drive health comes from a slower helper, and slowdowns take a while to see.
+            eprintln!("Measuring for 25 seconds…");
+            std::thread::sleep(Duration::from_secs(25));
+            let health = system_monitor::health::check(&hub);
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&health)?)?;
+            } else {
+                print_health(&mut out, &health)?;
+            }
+        }
+        Command::Updates { json } => {
+            eprintln!("Asking the system's update service…");
+            let u = system_monitor::updates::check();
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&u)?)?;
+            } else {
+                for f in &u.updates {
+                    print_finding(&mut out, f)?;
+                }
+                if u.updates.is_empty() {
+                    writeln!(out, "No updates are offered.")?;
+                }
+                for n in &u.notes {
+                    writeln!(out, "Note: {n}")?;
+                }
+            }
+        }
+        Command::Frames { files, json } => {
+            for file in files {
+                let bytes = std::fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
+                let f = system_monitor::frames::parse(&String::from_utf8_lossy(&bytes))
+                    .with_context(|| file.display().to_string())?;
+                if json {
+                    writeln!(out, "{}", serde_json::to_string(&f)?)?;
+                    continue;
+                }
+                writeln!(out, "{}  {}", file.display(), f.program.as_deref().unwrap_or(""))?;
+                writeln!(out, "  {} frames in {:.0} s", f.frames, f.seconds)?;
+                writeln!(
+                    out,
+                    "  Average {:.1} FPS, 1 % low {:.1}, 0.1 % low {:.1}",
+                    f.average_fps, f.low1_fps, f.low01_fps
+                )?;
+                writeln!(
+                    out,
+                    "  Frame time {:.1} ms median, {:.1} ms at 99 %, {:.1} ms worst, {} stutters",
+                    f.median_ms, f.p99_ms, f.worst_ms, f.stutters
+                )?;
+                for o in &f.others {
+                    writeln!(out, "  {} {:.0} {} average, {:.0} {} highest", o.name, o.mean, o.unit, o.max, o.unit)?;
+                }
+                for n in &f.notes {
+                    writeln!(out, "  {n}")?;
+                }
+            }
+        }
+        Command::NotifyTest => {
+            ensure!(!config.notify.is_empty(), "the settings file has no [[notify]] entry");
+            let mut good = true;
+            for (target, error) in system_monitor::notify::Notifier::new(&config.notify).test() {
+                good &= error.is_none();
+                writeln!(out, "{target}: {}", error.unwrap_or_else(|| "sent".into()))?;
+            }
+            return Ok(if good { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+        }
+        Command::Autostart { state } => {
+            use system_monitor::autostart;
+            match state {
+                Switch::On => {
+                    let place = autostart::turn_on(cli.config.as_deref())?;
+                    writeln!(out, "System Monitor will start when you sign in. Set in {place}")?;
+                }
+                Switch::Off => {
+                    autostart::turn_off()?;
+                    writeln!(out, "System Monitor will not start by itself.")?;
+                }
+                Switch::Status => writeln!(out, "{}", if autostart::is_on() { "on" } else { "off" })?,
+            }
+        }
         Command::Info { json } => {
             let sections = system_monitor::inventory::collect();
             if json {
@@ -368,8 +484,24 @@ fn wait_for_polls(hub: &Hub, count: u64) {
 fn serve(config: Config, s: Serve) -> Result<()> {
     let options = Options { address: s.address, port: s.port, token: s.token };
     options.validate()?;
+    #[cfg(windows)]
+    if s.background {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let arguments = std::env::args_os().skip(1).filter(|a| a != "--background");
+        std::process::Command::new(std::env::current_exe()?)
+            .args(arguments)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+        return Ok(());
+    }
+    // Only Windows opens a console for a program like this one.
+    let _ = s.background;
     let has_token = options.token.is_some();
-    let hub = started(config, false);
+    let hub = Hub::new(config);
+    hub.keep_history();
+    hub.start();
+    system_monitor::mqtt::start(&hub);
     tokio::runtime::Runtime::new()?.block_on(async {
         let ready = |address: std::net::SocketAddr| {
             let host = if address.ip().is_unspecified() { "localhost".to_string() } else { address.ip().to_string() };
@@ -391,6 +523,7 @@ fn serve(config: Config, s: Serve) -> Result<()> {
         ctrlc::set_handler(move || drop(send.take()))?;
         server::serve(hub.clone(), options, ready, async { drop(receive.await) }).await
     })?;
+    hub.stop();
     if let Some(log) = hub.stop_log() {
         println!("Saved {} rows to {}", log.rows, log.path.display());
     }
@@ -609,6 +742,39 @@ fn print_drivers(out: &mut impl std::io::Write, r: &system_monitor::drivers::Rep
         r.devices.len(),
         if problems == 1 { "" } else { "s" }
     )?;
+    Ok(())
+}
+
+fn print_finding(out: &mut impl std::io::Write, f: &system_monitor::drivers::Finding) -> Result<()> {
+    writeln!(out, "  {:<10} {}\n             {}", status_word(f.status), f.title, f.detail)?;
+    for fix in &f.fixes {
+        writeln!(out, "             Fix: {} {}", fix.text, fix.command.as_deref().unwrap_or(""))?;
+    }
+    Ok(())
+}
+
+fn print_health(out: &mut impl std::io::Write, h: &system_monitor::health::Health) -> Result<()> {
+    let parts = [("Drives", &h.drives), ("Speed", &h.slowdowns), ("Setup", &h.setup), ("Services", &h.services)];
+    for (title, list) in parts {
+        if !list.is_empty() {
+            writeln!(out, "{title}")?;
+        }
+        for f in list {
+            print_finding(out, f)?;
+        }
+    }
+    writeln!(out, "Last {} days", system_monitor::incidents::DAYS)?;
+    for i in &h.incidents {
+        let time = export::local(i.time).format("%Y-%m-%d %H:%M");
+        let times = if i.count > 1 { format!(" ({} times)", i.count) } else { String::new() };
+        writeln!(out, "  {time}  {}{times}", i.title)?;
+        if !i.detail.is_empty() {
+            writeln!(out, "                    {}", i.detail)?;
+        }
+    }
+    for n in &h.notes {
+        writeln!(out, "Note: {n}")?;
+    }
     Ok(())
 }
 

@@ -85,3 +85,36 @@ system-monitor stress storage --folder /mnt/data --memory-mb 4096
 # Record the sensors while another program runs, and stop it when it gets too hot
 system-monitor watch -- ./my-benchmark --fast
 ```
+
+## Frame times
+
+To see how smooth a game ran, record it with a program made for that and open the CSV file under **Frame times** on the Tests page. Open several files to compare them. From the command line: `system-monitor frames before.csv after.csv`.
+
+=== "Linux"
+
+    Install [MangoHud](https://github.com/flightlessmango/MangoHud) and start the game with:
+
+    ```sh
+    MANGOHUD_CONFIG=output_folder=$HOME,log_interval=0 mangohud ./game
+    ```
+
+    Left Shift + F2 starts and stops the recording.
+
+=== "Windows"
+
+    Get [PresentMon](https://github.com/GameTechDev/PresentMon/releases) and run it as administrator:
+
+    ```sh
+    PresentMon.exe --process_name game.exe --output_file game.csv
+    ```
+
+    Ctrl+C stops the recording.
+
+| Figure | Meaning |
+| --- | --- |
+| Average FPS | Frames divided by time |
+| 1 % low, 0.1 % low | Average speed of the slowest 1 % and 0.1 % of the frames. Low values feel like stutter |
+| 99 % | 99 % of the frames were at least this fast |
+| Stutters | Frames that took over 2.5 times as long as the 20 before them |
+
+The files are not kept. Other programs may define the 1 % low differently, so only compare figures from the same program.

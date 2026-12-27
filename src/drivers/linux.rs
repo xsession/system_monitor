@@ -456,6 +456,17 @@ fn upgradable(text: &str) -> Vec<String> {
 }
 
 fn system_findings(report: &mut Report, kernel: &str) {
+    let microcode = read("/sys/devices/system/cpu/vulnerabilities/old_microcode").unwrap_or_default();
+    if microcode.starts_with("Vulnerable") {
+        report.findings.push(Finding {
+            title: "The processor's microcode is out of date".into(),
+            status: Status::Warning,
+            detail: "The kernel knows a newer version, which fixes security holes or crashes.".into(),
+            fixes: vec![Fix::text(
+                "Install the package intel-microcode or amd64-microcode (microcode_ctl, intel-ucode or amd-ucode on other systems) and restart, or update the BIOS.",
+            )],
+        });
+    }
     let mut add = |title: &str, status, detail: String, fixes| {
         report.findings.push(Finding { title: title.into(), status, detail, fixes });
     };

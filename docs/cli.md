@@ -8,7 +8,12 @@ Without a command, `system-monitor` starts the dashboard. Add `--help` to any co
 | `sensors` | Print all sensors. `--watch` repeats, `--json` prints JSON |
 | `record <file>` | Record sensors to a file. See [export](graphs.md#from-the-command-line) |
 | `drivers` | Scan drivers. `--problems` shows only what needs attention |
+| `health` | Judge the drives, explain slowdowns, list recent crashes. See [Health](health.md) |
+| `updates` | Ask the system for newer drivers and firmware. See [Drivers](drivers.md#look-for-updates) |
+| `frames <files>` | Judge recordings from MangoHud or PresentMon. See [Tests](benchmarks.md#frame-times) |
 | `info` | Describe the hardware |
+| `notify-test` | Send a test message to every phone and chat in the settings |
+| `autostart on` | Start the monitor when you sign in; `off` undoes it |
 | `stress <test>` | Test stability: `cpu`, `linpack`, `memory`, `cpu-ram`, `gpu`, `vram`, `power`, `combined`, `storage`, `latency` or `monitor` |
 | `bench <test>` | Run a test with different settings and compare |
 | `schedule [name]` | Run a schedule saved in the dashboard; without a name, list them |

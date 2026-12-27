@@ -3,6 +3,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
+use crate::mqtt::Broker;
+use crate::notify::Target;
+use crate::providers::script::Script;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -18,6 +22,16 @@ pub struct Config {
     pub remotes: Vec<Remote>,
     /// Program started when an alert is raised or cleared. Details arrive in SYSTEM_MONITOR_* variables.
     pub alert_command: Option<String>,
+    /// Phones and chats told about alerts.
+    pub notify: Vec<Target>,
+    /// Days of history to keep on disk; 0 keeps none.
+    pub history_days: u64,
+    /// Whether the history and the alerts name the programs that were busy.
+    pub record_programs: bool,
+    /// Values from the user's own programs and files.
+    pub script: Vec<Script>,
+    /// Where to send sensors for Home Assistant.
+    pub mqtt: Option<Broker>,
     /// Where logs, reports and alert rules are kept.
     pub data_dir: PathBuf,
 }
@@ -40,6 +54,11 @@ impl Default for Config {
             lhm_url: cfg!(windows).then(|| "http://127.0.0.1:8085/data.json".to_string()),
             remotes: Vec::new(),
             alert_command: None,
+            notify: Vec::new(),
+            history_days: 90,
+            record_programs: true,
+            script: Vec::new(),
+            mqtt: None,
             data_dir: dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("system-monitor"),
         }
     }
@@ -69,6 +88,17 @@ impl Config {
             ensure!(config.remotes[..i].iter().all(|o| o.name != r.name), "two remotes are named \"{}\"", r.name);
             ensure!(r.url.starts_with("http://"), "the address of {} must start with http://", r.name);
         }
+        for t in &config.notify {
+            t.validate()?;
+        }
+        for (i, s) in config.script.iter().enumerate() {
+            s.validate()?;
+            ensure!(config.script[..i].iter().all(|o| o.key() != s.key()), "two scripts are named \"{}\"", s.name);
+        }
+        if let Some(b) = &config.mqtt {
+            b.validate()?;
+        }
+        config.history_days = config.history_days.min(3650);
         config.interval_ms = config.interval_ms.clamp(250, 60_000);
         config.history = config.history.clamp(60, 86_400);
         Ok(config)

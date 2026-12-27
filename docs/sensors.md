@@ -38,7 +38,40 @@ url = "http://192.168.1.20:8642"
 token = "a-long-random-secret"
 ```
 
-Its sensors appear among your own, under its name. You can plot them, log them and set alerts on them.
+Its sensors appear among your own, under its name. You can plot them, log them and set alerts on them. An [alert](alerts.md) tells you when it stops answering.
+
+## Values from your own scripts
+
+A program or a file can provide values too. Add this to the [settings file](settings.md):
+
+```toml
+[[script]]
+name = "Boiler"
+command = ["/usr/local/bin/read-boiler", "--celsius"]
+kind = "temperature"
+seconds = 30
+
+[[script]]
+name = "Rack"
+file = "/run/rack.txt"
+kind = "power"
+```
+
+Each may print one number, or up to 100 lines such as `Inlet = 21.5`. You can plot these sensors, log them and set alerts on them.
+
+| Setting | Meaning |
+| --- | --- |
+| `command` | The program and its arguments. It runs directly, without a shell, and with the monitor's rights |
+| `file` | A file to read instead |
+| `seconds` | Time between two readings, 60 if absent |
+| `kind` | `temperature`, `voltage`, `current`, `power`, `energy`, `fan`, `clock` (MHz), `load`, `level` (%), `data`, `throughput` (bytes), `duration` (seconds) or `count` |
+| `category` | Where it is listed: `cpu`, `gpu`, `memory`, `storage`, `network`, `battery` or `board` |
+
+If a program fails, the Overview page says why.
+
+## Programs
+
+The Overview page lists the busiest programs. Click a column to sort by processor, memory, disk or GPU use. A dash means that the system does not say: on Linux, disk use of other users' programs needs root.
 
 If a sensor exists but cannot be read, the Overview page says why.
 

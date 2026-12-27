@@ -307,8 +307,45 @@ impl Provider for Drm {
             }
             let clock = read_num(path.join("gt_act_freq_mhz"));
             add("clock", "Core clock", Kind::Clock, clock, read_num(path.join("gt_max_freq_mhz")));
+            let limits = fs::read(path.join("device/gpu_metrics")).ok().and_then(|b| amd_limits(&b));
+            let flag = |on: bool| Some(f64::from(u8::from(on)));
+            if let Some((heat, power)) = limits {
+                add("throttle-thermal", "Throttling: heat", Kind::Count, flag(heat), None);
+                add("throttle-power", "Throttling: power", Kind::Count, flag(power), None);
+                add("clock", "Core clock", Kind::Clock, amd_clock(path), None);
+                continue;
+            }
+            // Intel only.
+            let reason = |names: &[&str]| {
+                let read = |n: &&str| read_num(path.join(format!("gt/gt0/throttle_reason_{n}")));
+                names.iter().filter_map(read).reduce(f64::max)
+            };
+            let heat = reason(&["thermal", "prochot", "ratl", "vr_thermalert"]);
+            add("throttle-thermal", "Throttling: heat", Kind::Count, heat, None);
+            add("throttle-power", "Throttling: power", Kind::Count, reason(&["pl1", "pl2", "pl4", "vr_tdc"]), None);
         }
     }
+}
+
+/// Whether heat and power hold an AMD GPU back, from the driver's binary
+/// `gpu_metrics`. Only these versions carry reasons that mean the same on every
+/// chip. See kgd_pp_interface.h and amdgpu_smu.h in the kernel.
+fn amd_limits(metrics: &[u8]) -> Option<(bool, bool)> {
+    let at = match metrics.get(2..4)? {
+        [1, 3] => 112,
+        [2, 2..=4] => 120,
+        _ => return None,
+    };
+    let reasons = u64::from_le_bytes(metrics.get(at..at + 8)?.try_into().ok()?);
+    // All ones stand for "not reported".
+    (reasons != u64::MAX).then_some((reasons & (0xffff << 32) != 0, reasons & 0x00ff_00ff != 0))
+}
+
+/// The line with the star is the clock in use: "2: 2475Mhz *".
+fn amd_clock(card: &Path) -> Option<f64> {
+    let text = read(card.join("device/pp_dpm_sclk"))?;
+    let line = text.lines().find(|l| l.trim_end().ends_with('*'))?;
+    line.split_whitespace().nth(1)?.to_lowercase().strip_suffix("mhz")?.parse().ok()
 }
 
 /// Faults the hardware reports about itself: machine checks, memory errors
@@ -366,6 +403,22 @@ impl Provider for Errors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amd_throttle_reasons() {
+        let metrics = |version: [u8; 2], at: usize, bits: u64| {
+            let mut m = vec![0; at + 8];
+            m[2..4].copy_from_slice(&version);
+            m[at..].copy_from_slice(&bits.to_le_bytes());
+            amd_limits(&m)
+        };
+        assert_eq!(metrics([1, 3], 112, 1 << 36), Some((true, false)));
+        assert_eq!(metrics([1, 3], 112, 1 << 16), Some((false, true)));
+        assert_eq!(metrics([2, 3], 120, 0), Some((false, false)));
+        assert_eq!(metrics([1, 3], 112, u64::MAX), None);
+        assert_eq!(metrics([3, 0], 112, 1), None);
+        assert_eq!(amd_limits(&[0, 0, 1, 3]), None);
+    }
 
     #[test]
     fn channel_names() {

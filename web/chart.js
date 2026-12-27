@@ -61,14 +61,15 @@ const tooltip = {
 
 /**
  * Lines over time. series: [{name, color, values}], values aligned with times,
- * null where nothing was measured. limit: {name, value} or null.
+ * null where nothing was measured. limit: {name, value} or null. A series may
+ * have low and high, the extremes behind each value. onpick gets a clicked time.
  */
-function lineChart(host, { times, series, format, limit, zero, binary, label, height = 240, time = (t) => new Date(t).toLocaleTimeString() }) {
+function lineChart(host, { times, series, format, limit, zero, binary, label, height = 240, time = (t) => new Date(t).toLocaleTimeString(), onpick }) {
   const width = Math.max(280, host.clientWidth);
   const pad = { l: 66, r: 8, t: 8, b: 18 };
   const root = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": label, tabindex: 0 });
   let min = Infinity, max = -Infinity;
-  for (const s of series) for (const v of s.values) if (v !== null) { if (v < min) min = v; if (v > max) max = v; }
+  for (const s of series) for (const v of [...s.values, ...(s.low ?? []), ...(s.high ?? [])]) if (v !== null) { if (v < min) min = v; if (v > max) max = v; }
   if (min > max) { min = 0; max = 1; }
   if (zero) min = Math.min(0, min);
   else if (max - min < 1) { min -= 0.5; max += 0.5; }
@@ -85,7 +86,7 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
     text.textContent = format(v);
     root.append(text);
   }
-  const wanted = Math.max(2, Math.floor((width - pad.l) / 130));
+  const wanted = Math.max(2, Math.floor((width - pad.l) / Math.max(130, time(t0).length * 6.2 + 40)));
   for (let i = 0; i <= wanted; i++) {
     const t = t0 + ((t1 - t0) * i) / wanted;
     const text = svg("text", { x: X(t), y: height - 5, "text-anchor": i === 0 ? "start" : i === wanted ? "end" : "middle", ...font });
@@ -97,6 +98,18 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
     const text = svg("text", { x: width - pad.r, y: Y(limit.value) + (Y(limit.value) < 24 ? 15 : -5), "text-anchor": "end", ...font });
     text.textContent = `${limit.name} ${format(limit.value)}`;
     root.append(text);
+  }
+  for (const s of series.filter((s) => s.low && s.high)) {
+    let d = "", start = null;
+    for (let i = 0; i <= times.length; i++) {
+      const known = i < times.length && s.low[i] !== null;
+      if (known) start ??= i;
+      if (known || start === null) continue;
+      const span = Array.from({ length: i - start }, (_, k) => start + k), at = (list) => (k) => `${X(times[k]).toFixed(1)} ${Y(list[k]).toFixed(1)}`;
+      d += `M${span.map(at(s.high)).join("L")}L${span.reverse().map(at(s.low)).join("L")}Z`;
+      start = null;
+    }
+    root.append(svg("path", { d, fill: s.color, "fill-opacity": 0.16, stroke: "none" }));
   }
   for (const s of series) {
     let d = "", pen = false;
@@ -121,7 +134,7 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
     for (const s of series) {
       const v = s.values[at];
       if (v !== null) cross.append(svg("circle", { cx: x, cy: Y(v), r: 4, fill: s.color, stroke: css("--surface"), "stroke-width": 2 }));
-      rows.push({ color: s.color, name: s.name, value: v === null ? "no data" : format(v) });
+      rows.push({ color: s.color, name: s.name, value: v === null ? "no data" : format(v) + (s.low ? ` (${format(s.low[at])} to ${format(s.high[at])})` : "") });
     }
     if (limit) rows.push({ name: limit.name, value: format(limit.value) });
     cross.setAttribute("visibility", "visible");
@@ -129,16 +142,19 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
     tooltip.show(box.left + (x / width) * box.width, box.top + 20, time(times[at]), rows);
   };
   const hide = () => { at = -1; cross.setAttribute("visibility", "hidden"); tooltip.hide(); };
-  root.addEventListener("pointermove", (e) => {
+  const follow = (e) => {
     const box = root.getBoundingClientRect();
     const t = t0 + (((e.clientX - box.left) / box.width) * width - pad.l) / (width - pad.l - pad.r) * (t1 - t0);
     let lo = 0, hi = times.length - 1;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] < t) lo = mid + 1; else hi = mid; }
     show(lo > 0 && t - times[lo - 1] < times[lo] - t ? lo - 1 : lo);
-  });
+  };
+  root.addEventListener("pointermove", follow);
   root.addEventListener("pointerleave", hide);
   root.addEventListener("blur", hide);
+  if (onpick) root.addEventListener("click", (e) => { follow(e); if (at >= 0) onpick(times[at]); });
   root.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && at >= 0) onpick?.(times[at]);
     const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (!step) return;
     e.preventDefault();

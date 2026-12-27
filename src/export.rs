@@ -67,7 +67,7 @@ pub struct Table {
     pub rows: Vec<Vec<Cell>>,
 }
 
-pub(crate) fn local(ms: u64) -> chrono::DateTime<chrono::Local> {
+pub fn local(ms: u64) -> chrono::DateTime<chrono::Local> {
     chrono::DateTime::from_timestamp_millis(ms as i64).unwrap_or_default().with_timezone(&chrono::Local)
 }
 
@@ -178,7 +178,7 @@ pub fn history(hub: &Hub, ids: &[String], seconds: u64) -> Result<Table> {
         hub.snapshot().sensors.into_iter().filter(|s| ids.is_empty() || ids.contains(&s.id)).collect();
     ensure!(!sensors.is_empty(), "none of the chosen sensors exist");
     let ids: Vec<String> = sensors.iter().map(|s| s.id.clone()).collect();
-    let data = hub.history(&ids, seconds);
+    let data = hub.record_of(&ids, seconds, None);
     let mut columns = vec!["Time".to_string()];
     for s in &sensors {
         let mut name = with_unit(format!("{} / {}", s.device, s.name), s.kind);

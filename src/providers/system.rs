@@ -152,30 +152,28 @@ impl System {
         if self.last_processes.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
             return;
         }
-        self.last_processes = Some(Instant::now());
-        let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().without_tasks();
+        let seconds = self.last_processes.replace(Instant::now()).map(|t| t.elapsed().as_secs_f64());
+        let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_disk_usage().without_tasks();
+        // Elsewhere the figure is either missing or a misleading zero.
+        let kind = if cfg!(any(windows, target_os = "linux")) { kind.with_gpu_usage().with_gpu_memory() } else { kind };
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         let threads = self.sys.cpus().len().max(1) as f32;
-        let mut list: Vec<_> = self
-            .sys
-            .processes()
-            .values()
-            .filter(|p| p.thread_kind().is_none())
-            .map(|p| ProcessInfo {
-                pid: p.pid().as_u32(),
-                name: p.name().to_string_lossy().into_owned(),
-                cpu: p.cpu_usage() / threads,
-                memory: p.memory(),
-            })
-            .collect();
-        // Keep the busiest and the largest.
-        let mut keep: HashSet<u32> = HashSet::new();
-        list.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        keep.extend(list.iter().take(30).map(|p| p.pid));
-        list.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
-        keep.extend(list.iter().take(30).map(|p| p.pid));
-        list.retain(|p| keep.contains(&p.pid));
-        out.processes = Some(list);
+        let list = self.sys.processes().values().filter(|p| p.thread_kind().is_none()).map(|p| ProcessInfo {
+            pid: p.pid().as_u32(),
+            name: p.name().to_string_lossy().into_owned(),
+            cpu: p.cpu_usage() / threads,
+            memory: p.memory(),
+            // The first look counts everything since the program started.
+            disk: seconds.and_then(|s| {
+                let used = p.disk_usage();
+                (used.total_read_bytes + used.total_written_bytes > 0)
+                    .then(|| (used.read_bytes + used.written_bytes) as f64 / s)
+            }),
+            // Zero may mean "cannot tell", so only claim what was seen.
+            gpu: p.gpu_usage().filter(|g| *g > 0.0),
+            gpu_memory: p.gpu_memory().filter(|m| *m > 0),
+        });
+        out.processes = Some(list.collect());
     }
 }
 

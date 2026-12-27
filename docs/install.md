@@ -55,3 +55,34 @@ cargo install --path .
 ```
 
 To leave out the GPU tests, which bring most of the dependencies, add `--no-default-features`.
+
+## Start with the PC
+
+```sh
+system-monitor autostart on
+```
+
+The monitor then starts in the background when you sign in, without opening the browser. It keeps recording the [history](graphs.md#history) and sending [alerts](alerts.md). It runs with your own rights, so readings that need an administrator stay hidden. `system-monitor autostart off` undoes it.
+
+On a Linux server, where nobody signs in, create `/etc/systemd/system/system-monitor.service` instead. It runs as root and can read everything:
+
+```ini
+[Unit]
+Description=System Monitor
+
+[Service]
+ExecStart=/usr/bin/system-monitor serve --no-open
+Restart=on-failure
+Environment=HOME=/root
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl enable --now system-monitor
+```
+
+## Use it like an app
+
+Open the dashboard in Chrome or Edge and choose **Install** in the address bar, or in Safari on a Mac **File > Add to Dock**. It then has its own window and icon. The monitor itself must be running.

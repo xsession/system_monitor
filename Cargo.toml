@@ -35,6 +35,9 @@ wgpu = { version = "31", optional = true }
 nvml-wrapper = "0.13"
 starship-battery = "0.12"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

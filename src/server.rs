@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use axum::Router;
-use axum::extract::{Json, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Json, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -98,13 +98,19 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         drivers: Mutex::new(None),
         info: Default::default(),
     });
-    let page = |body: &'static str, mime: &'static str| {
+    let file = |body: &'static [u8], mime: &'static str| {
         get(move || async move { ([(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")], body) })
     };
+    let page = |body: &'static str, mime| file(body.as_bytes(), mime);
     let api = Router::new()
         .route("/api/snapshot", get(snapshot))
         .route("/api/history", post(history))
         .route("/api/export", post(export_history))
+        .route("/api/programs", get(programs))
+        .route("/api/health", get(health))
+        .route("/api/updates", post(updates))
+        .route("/api/frames", post(frames).layer(DefaultBodyLimit::max(200 << 20)))
+        .route("/api/notify/test", post(test_notifications))
         .route("/api/info", get(info))
         .route("/api/drivers", get(drivers))
         .route("/api/drivers/scan", post(scan_drivers))
@@ -129,6 +135,9 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/chart.js", page(include_str!("../web/chart.js"), "text/javascript; charset=utf-8"))
         .route("/style.css", page(include_str!("../web/style.css"), "text/css; charset=utf-8"))
         .route("/icon.svg", page(include_str!("../web/icon.svg"), "image/svg+xml"))
+        .route("/manifest.json", page(include_str!("../web/manifest.json"), "application/manifest+json"))
+        .route("/icon-192.png", file(include_bytes!("../web/icon-192.png"), "image/png"))
+        .route("/icon-512.png", file(include_bytes!("../web/icon-512.png"), "image/png"))
         .merge(api)
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -193,7 +202,39 @@ struct Selection {
 }
 
 async fn history(State(app): Shared, Json(q): Json<Selection>) -> Reply {
-    Ok(Json(serde_json::to_value(app.hub.history(&q.ids, q.seconds))?))
+    let read = move || serde_json::to_value(app.hub.record_of(&q.ids, q.seconds, Some(1500)));
+    Ok(Json(blocking(read).await??))
+}
+
+#[derive(Deserialize)]
+struct At {
+    time: u64,
+}
+
+/// The programs that were busy at some time; null if nothing was recorded.
+async fn programs(State(app): Shared, Query(at): Query<At>) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.programs(at.time)).await?)?))
+}
+
+async fn health(State(app): Shared) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || crate::health::check(&app.hub)).await?)?))
+}
+
+/// Ask the system's update service. Only on request, because it can take minutes.
+async fn updates() -> Reply {
+    Ok(Json(serde_json::to_value(blocking(crate::updates::check).await?)?))
+}
+
+/// Judge a frame time recording sent as the request body.
+async fn frames(body: String) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || crate::frames::parse(&body)).await??)?))
+}
+
+async fn test_notifications(State(app): Shared) -> Reply {
+    let results = blocking(move || app.hub.notifier().test()).await?;
+    let results: Vec<Value> =
+        results.into_iter().map(|(target, error)| json!({ "target": target, "error": error })).collect();
+    Ok(Json(json!(results)))
 }
 
 fn download(table: Table, format: Format, name: &str) -> Result<Response, Error> {
@@ -240,7 +281,7 @@ async fn scan_drivers(State(app): Shared) -> Reply {
 
 async fn alerts(State(app): Shared) -> Reply {
     let (rules, events) = app.hub.alert_rules();
-    Ok(Json(json!({ "rules": rules, "events": events })))
+    Ok(Json(json!({ "rules": rules, "events": events, "targets": app.hub.notifier().labels() })))
 }
 
 async fn set_alerts(State(app): Shared, Json(rules): Json<Vec<Rule>>) -> Reply {
