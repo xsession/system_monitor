@@ -1,6 +1,6 @@
 # Protecting the dashboard
 
-The dashboard can start tests and shows a lot about your PC. A web server on your own PC also has a special weakness: every website you visit runs in the same browser. This is what protects it.
+The dashboard can start tests, end your programs, and shows a lot about your PC. A web server on your own PC also has a special weakness: every website you visit runs in the same browser. This is what protects it.
 
 ## Closed by default
 
@@ -25,8 +25,8 @@ The dashboard can never set a program to run, a phone service or its password. T
 ## What it does not protect against
 
 - **Listening in.** The connection is not encrypted. In a network you do not trust, use a VPN or an SSH tunnel.
-- **Someone with the token.** They see everything, can start tests, which load the PC, and can ask the assistant, which may cost you money.
-- **Programs on the same PC.** On `127.0.0.1` no token is needed, so other programs and users of this PC can open the dashboard. Set a token if that matters.
+- **Someone with the token.** They see everything, can end your programs, can start tests, which load the PC, and can ask the assistant, which may cost you money.
+- **Programs on the same PC.** On `127.0.0.1` no token is needed, so other programs and users of this PC can open the dashboard. Set a token if that matters, or keep them from ending your programs with [`end_programs = false`](../memory.md#get-memory-back).
 
 ## Rights
 

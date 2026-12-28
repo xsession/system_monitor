@@ -15,12 +15,14 @@ use crate::config::Config;
 use crate::diary::{self, SleepWatch};
 use crate::disks::Disks;
 use crate::logger::CsvLog;
+use crate::memory::{self, Card, Course, Held, Model};
 use crate::model::{Category, Kind, Reading};
 use crate::network::Watcher;
 use crate::notify::Notifier;
 use crate::providers::programs::{Group, group};
 use crate::providers::{self, Poll, ProcessInfo, Provider};
 use crate::tuning::Tuning;
+use crate::usage::{self, Measure, Recent, Row};
 use crate::util::now_ms;
 
 struct Entry {
@@ -97,11 +99,63 @@ struct State {
     times: VecDeque<u64>,
     processes: Vec<ProcessInfo>,
     groups: Vec<Group>,
+    /// All processes, for the map of the memory.
+    everyone: Vec<ProcessInfo>,
+    cards: Vec<Card>,
+    /// Since when each process holds its memory, there and on every card.
+    held: HashMap<(u32, u64), HashMap<String, Course>>,
+    /// The first look at the processes.
+    began: u64,
+    recent: Recent,
     /// Every running program by process id.
     names: HashMap<u32, String>,
     notes: Vec<String>,
     log: Option<CsvLog>,
     log_error: Option<String>,
+}
+
+/// The key of the main memory among those of the cards.
+const RAM: &str = "";
+
+impl State {
+    fn watch_memory(&mut self, now: u64, processes: &[ProcessInfo], cards: Vec<Card>) {
+        self.cards = cards;
+        // Where the system names no card, all of it is on the one there is.
+        if self.cards.is_empty()
+            && let Some(e) =
+                self.order.iter().filter_map(|id| self.entries.get(id)).find(|e| e.last.id.ends_with("/vram-used"))
+        {
+            let programs = processes.iter().filter_map(|p| Some((p.pid, p.gpu_memory?))).collect();
+            let (used, total) = (e.last.value as u64, e.last.limit.unwrap_or(0.0) as u64);
+            self.cards.push(Card { key: "gpu".into(), name: e.last.device.clone(), total, used, programs });
+        }
+        let known: HashSet<(u32, u64)> = processes.iter().map(|p| (p.pid, p.started)).collect();
+        self.held.retain(|k, _| known.contains(k));
+        let started: HashMap<u32, u64> = processes.iter().map(|p| (p.pid, p.started)).collect();
+        let mut note = |pid: u32, place: &str, bytes: u64| {
+            let Some(s) = started.get(&pid) else { return };
+            let places = self.held.entry((pid, *s)).or_default();
+            match places.get_mut(place) {
+                Some(c) => c.add(now, bytes),
+                None => places.entry(place.into()).or_default().add(now, bytes),
+            }
+        };
+        for p in processes {
+            note(p.pid, RAM, p.held());
+        }
+        for c in &self.cards {
+            for (pid, bytes) in &c.programs {
+                note(*pid, &c.key, *bytes);
+            }
+        }
+    }
+
+    fn held(&self, p: &ProcessInfo, place: &str, bytes: u64) -> Held {
+        let course = self.held.get(&(p.pid, p.started)).and_then(|h| h.get(place));
+        let since = course.and_then(|c| c.since(bytes)).unwrap_or(self.time);
+        // Seen at the first look, it may be as old as the process.
+        Held { bytes, since, sure: since > self.began }
+    }
 }
 
 pub struct Hub {
@@ -113,6 +167,7 @@ pub struct Hub {
     recorder: Mutex<Option<Recorder>>,
     archive: Archive,
     archive_error: Mutex<Option<String>>,
+    models: Mutex<Option<(Instant, Vec<Model>)>>,
     notifier: Notifier,
     /// What is wrong with a service that runs beside the polling.
     problems: Mutex<BTreeMap<&'static str, String>>,
@@ -147,6 +202,7 @@ impl Hub {
             recorder: Mutex::default(),
             archive: Archive::new(&config.data_dir),
             archive_error: Mutex::default(),
+            models: Mutex::default(),
             notifier: Notifier::new(&config.notify),
             problems: Mutex::default(),
             sleep: Mutex::default(),
@@ -226,6 +282,94 @@ impl Hub {
 
     pub fn watcher(&self) -> Option<Arc<Watcher>> {
         lock(&self.watcher).clone()
+    }
+
+    /// Everything that takes memory, on the PC and on its cards.
+    pub fn memory(&self) -> memory::View {
+        /// Programs with less are only counted.
+        const LEAST: u64 = 8 << 20;
+        let state = lock(&self.state);
+        let reading = |id: &str| state.entries.get(id).map_or(0, |e| e.last.value as u64);
+        let total = reading("memory/total");
+        let mut view = memory::View { time: state.time, began: state.began, total, ..Default::default() };
+        let mut programs = 0;
+        for p in &state.everyone {
+            programs += p.held();
+            let on = |c: &Card| {
+                let bytes = c.programs.iter().find(|(pid, _)| *pid == p.pid)?.1;
+                Some(memory::OnCard { card: c.key.clone(), held: state.held(p, &c.key, bytes) })
+            };
+            let cards: Vec<_> = state.cards.iter().filter_map(on).collect();
+            if p.held() < LEAST && cards.is_empty() && p.swap.unwrap_or(0) < LEAST {
+                view.small.count += 1;
+                view.small.bytes += p.held();
+                continue;
+            }
+            view.holders.push(memory::Holder {
+                pid: p.pid,
+                started: p.started,
+                name: p.label(),
+                group: p.group().into(),
+                container: p.container.is_some(),
+                own: p.own,
+                ram: state.held(p, RAM, p.held()),
+                swap: p.swap,
+                cards,
+            });
+        }
+        view.holders.sort_by_key(|h| std::cmp::Reverse(h.ram.bytes));
+        let one =
+            |c: &Card| memory::CardView { key: c.key.clone(), name: c.name.clone(), total: c.total, used: c.used };
+        view.cards = state.cards.iter().map(one).collect();
+        let account = crate::util::read("/proc/meminfo");
+        view.parts = memory::parts(total, reading("memory/available"), programs, account.as_deref());
+        view
+    }
+
+    /// What local model servers could unload. Asks them, but not on every look.
+    pub fn models(&self, fresh: bool) -> Vec<Model> {
+        let mut kept = lock(&self.models);
+        if let Some((_, list)) = kept.as_ref().filter(|k| !fresh && k.0.elapsed() < Duration::from_secs(10)) {
+            return list.clone();
+        }
+        let processes = lock(&self.state).everyone.clone();
+        let view = self.watcher().map(|w| w.view()).unwrap_or_default();
+        let ports: Vec<_> = view.listening.into_iter().filter(|l| !l.udp).map(|l| (l.program, l.port)).collect();
+        let list = memory::models(&processes, &ports);
+        *kept = Some((Instant::now(), list.clone()));
+        list
+    }
+
+    /// Unload one of the models that are really there.
+    pub fn unload(&self, url: &str, name: Option<&str>) -> Result<()> {
+        let list = self.models(true);
+        let found = list.iter().find(|m| m.url == url && m.name.as_deref() == name);
+        memory::unload(found.context("that model is not loaded any more")?)?;
+        *lock(&self.models) = None;
+        Ok(())
+    }
+
+    /// Which programs used most of something during the last `seconds`.
+    pub fn usage(&self, measure: Measure, seconds: u64) -> usage::Course {
+        const POINTS: usize = 300;
+        const MOST: usize = 8;
+        let now = now_ms();
+        let from = now.saturating_sub(seconds.saturating_mul(1000));
+        let live = lock(&self.state).recent.first().unwrap_or(now);
+        // Longer than the last hour, or from before this program was started.
+        let rest = if seconds > LIVE_SECONDS { now } else { live };
+        let old = if rest.saturating_sub(from) > 2 * archive::MINUTE {
+            self.archive.programs_between(from, rest, now)
+        } else {
+            Vec::new()
+        };
+        let mut rows: Vec<Row> = old.into_iter().map(|p| Row::recorded(p.time, p.step, p.programs)).collect();
+        if let Some(r) = lock(&self.recorder).as_ref().map(Recorder::current).filter(|_| seconds > LIVE_SECONDS) {
+            rows.push(Row::recorded(r.time, r.step, r.programs));
+        }
+        let state = lock(&self.state);
+        let own = state.recent.since(from).filter(|_| seconds <= LIVE_SECONDS || rows.is_empty());
+        usage::course(rows.iter().chain(own), measure, seconds, POINTS, MOST)
     }
 
     pub fn program_names(&self) -> HashMap<u32, String> {
@@ -341,9 +485,17 @@ impl Hub {
         }
         state.notes = poll.notes;
         if let Some(p) = poll.processes {
+            if state.began == 0 {
+                state.began = now;
+            } else {
+                // The first look cannot tell how busy the processes are.
+                state.recent.add(now, &p);
+            }
+            state.watch_memory(now, &p, poll.cards);
             state.names = p.iter().map(|p| (p.pid, p.label())).collect();
             state.groups = top_groups(group(&p));
-            state.processes = trim(p, &state.groups);
+            state.processes = trim(p.clone(), &state.groups);
+            state.everyone = p;
         }
         if let Some(log) = &mut state.log
             && let Err(e) = log.append(now, &poll.readings)

@@ -21,7 +21,7 @@ Your browser opens `http://127.0.0.1:8642`. That address means "this PC", so nob
 - **Temperatures** puts the hottest part first. A value turns orange or red as it nears its limit.
 - **The status line** at the bottom says whether the dashboard is connected and whether an alert is up.
 
-On the left are the other pages: Sensors, Graphs, Tests, Drivers, Network, Disks, Health, Alerts and Hardware. Point at an icon to see its name.
+On the left are the other pages: Sensors, Graphs, Memory, Tests, Drivers, Network, Disks, Health, Alerts and Hardware. Point at an icon to see its name, or drag the edge of the bar until the names appear. All other bars and panels can be dragged to size as well; a double click brings back the usual size. A right click on nearly anything shows what you can do with it.
 
 ## Try the buttons on top
 

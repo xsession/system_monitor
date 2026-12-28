@@ -9,6 +9,10 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `GET /api/snapshot` | All sensors, busiest programs, active alerts, running test |
 | `POST /api/history` | Past readings: `{"ids": [...], "seconds": 300}`. Over an hour, `low` and `high` hold the extremes |
 | `GET /api/programs?time=<ms>` | The busiest programs at a time, in milliseconds since 1970 |
+| `GET /api/programs/usage?of=cpu&seconds=3600` | What the biggest programs used over time. `of` is `cpu`, `memory`, `gpu` or `gpu_memory` |
+| `POST /api/programs/end` | End one of your programs: `{"pid": 123, "started": 1700000000, "force": false}`. `started` is in the snapshot and guards against a new process with the same number. `ended` is false if it is still there after 3 seconds |
+| `GET /api/memory` | Who holds the RAM and the memory of each card, and since when; loaded models |
+| `POST /api/memory/unload` | Unload a model from that list: `{"url": "...", "name": "..."}` |
 | `GET /api/health` | Drives, slowdowns, services and the last 30 days |
 | `GET /api/disks` | Drives with their growth, scans, and what is running |
 | `POST /api/disks/scan`, `DELETE /api/disks/scan` | Scan a folder: `{"root": "/home"}`; stop |

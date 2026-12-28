@@ -1,12 +1,13 @@
 //! What the operating system reports on every platform.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, Networks, ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
 
 use super::{Poll, ProcessInfo, Provider, programs};
+use crate::memory::may_end;
 use crate::model::{Category, Kind, Reading};
 
 pub struct System {
@@ -15,6 +16,8 @@ pub struct System {
     disks: Disks,
     last: Instant,
     last_processes: Option<Instant>,
+    /// CPU time of each process so far, in milliseconds, by id and start.
+    spent: HashMap<(u32, u64), u64>,
     last_disks: Instant,
     #[cfg(target_os = "linux")]
     containers: programs::Containers,
@@ -32,6 +35,7 @@ impl System {
             disks: Disks::new_with_refreshed_list()?,
             last: Instant::now(),
             last_processes: None,
+            spent: HashMap::new(),
             last_disks: Instant::now(),
             #[cfg(target_os = "linux")]
             containers: Default::default(),
@@ -159,20 +163,35 @@ impl System {
         let seconds = self.last_processes.replace(Instant::now()).map(|t| t.elapsed().as_secs_f64());
         let kind = ProcessRefreshKind::nothing().with_cpu().with_memory().with_disk_usage().without_tasks();
         // A shell can turn into another program, but asking again is only cheap on Linux.
-        let kind = kind.with_cmd(if cfg!(target_os = "linux") { UpdateKind::Always } else { UpdateKind::OnlyIfNotSet });
+        let kind = kind.with_user(UpdateKind::OnlyIfNotSet).with_cmd(if cfg!(target_os = "linux") {
+            UpdateKind::Always
+        } else {
+            UpdateKind::OnlyIfNotSet
+        });
         // Elsewhere the figure is either missing or a misleading zero.
         let kind = if cfg!(any(windows, target_os = "linux")) { kind.with_gpu_usage().with_gpu_memory() } else { kind };
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
         let threads = self.sys.cpus().len().max(1) as f32;
         let all = self.sys.processes();
+        let me = all.get(&sysinfo::Pid::from_u32(std::process::id())).and_then(|p| p.user_id());
         let list = all.values().filter(|p| p.thread_kind().is_none()).map(|p| ProcessInfo {
             pid: p.pid().as_u32(),
+            started: p.start_time(),
+            own: may_end(p.user_id(), me),
             name: p.name().to_string_lossy().into_owned(),
             runtime: None,
             script: None,
             container: None,
-            cpu: p.cpu_usage() / threads,
+            // The library divides by the time since the CPU was last read, which
+            // is more often than the processes are.
+            cpu: seconds.map_or(0.0, |s| {
+                let before = self.spent.get(&(p.pid().as_u32(), p.start_time())).copied().unwrap_or(0);
+                let used = p.accumulated_cpu_time().saturating_sub(before) as f64;
+                (used / (s * 1000.0) * 100.0).min(100.0 * f64::from(threads)) as f32 / threads
+            }),
             memory: p.memory(),
+            private: None,
+            swap: None,
             // The first look counts everything since the program started.
             disk: seconds.and_then(|s| {
                 let used = p.disk_usage();
@@ -184,9 +203,16 @@ impl System {
             gpu_memory: p.gpu_memory().filter(|m| *m > 0),
         });
         let mut list: Vec<ProcessInfo> = list.collect();
+        self.spent = all.values().map(|p| ((p.pid().as_u32(), p.start_time()), p.accumulated_cpu_time())).collect();
         let mut workers = Vec::new();
         for (i, p) in list.iter_mut().enumerate() {
             let Some(process) = all.get(&sysinfo::Pid::from_u32(p.pid)) else { continue };
+            #[cfg(target_os = "linux")]
+            if p.memory > 1 << 20
+                && let Ok(text) = std::fs::read_to_string(format!("/proc/{}/status", p.pid))
+            {
+                (p.private, p.swap) = apart(&text);
+            }
             let args: Vec<String> = process.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
             let pid = p.pid;
             if programs::describe(p, &args, || programs::folder(pid)) {
@@ -202,6 +228,44 @@ impl System {
         self.containers.fill(&mut list);
         out.processes = Some(list);
     }
+}
+
+/// Memory of its own and memory moved to the drive, from /proc/<pid>/status.
+#[cfg(target_os = "linux")]
+fn apart(status: &str) -> (Option<u64>, Option<u64>) {
+    let get = |name: &str| {
+        let line = status.lines().find_map(|l| l.strip_prefix(name))?;
+        Some(line.split_whitespace().next()?.parse::<u64>().ok()? * 1024)
+    };
+    (get("RssAnon:"), get("VmSwap:").filter(|s| *s > 0))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn one_busy_thread_is_one_thread() {
+    let mut child = std::process::Command::new("sh").args(["-c", "while :; do :; done"]).spawn().unwrap();
+    let mut system = System::new().unwrap();
+    let mut last = None;
+    // The CPU is read every second, the processes every three.
+    for _ in 0..5 {
+        let mut out = Poll::default();
+        system.poll(&mut out);
+        last = out.processes.or(last);
+        std::thread::sleep(Duration::from_millis(1010));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let used = last.unwrap().into_iter().find(|p| p.pid == child.id()).unwrap().cpu;
+    let threads = system.sys.cpus().len() as f32;
+    assert!((5.0..115.0).contains(&(used * threads)), "{} % of a thread", used * threads);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn tells_own_memory_apart() {
+    let text = "Name:\tx\nVmRSS:\t  900 kB\nRssAnon:\t  700 kB\nRssFile:\t  200 kB\nVmSwap:\t  50 kB\n";
+    assert_eq!(apart(text), (Some(700 << 10), Some(50 << 10)));
+    assert_eq!(apart("Name:\tkthread\nVmSwap:\t 0 kB\n"), (None, None));
 }
 
 impl Provider for System {

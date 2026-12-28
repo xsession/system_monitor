@@ -8,6 +8,7 @@ use nvml_wrapper::enum_wrappers::device::{Clock, PcieUtilCounter, TemperatureSen
 use nvml_wrapper::enums::device::UsedGpuMemory;
 
 use super::{Poll, Provider};
+use crate::memory::Card;
 use crate::model::{Category, Kind, Reading};
 
 pub struct Nvidia {
@@ -51,6 +52,15 @@ impl Provider for Nvidia {
                         let m = memory.entry(p.pid).or_default();
                         *m = bytes.max(*m); // A program can be in both lists.
                     }
+                }
+                if let Ok(m) = gpu.memory_info() {
+                    out.cards.push(Card {
+                        key: gpu.pci_info().map(|p| p.bus_id.to_lowercase()).unwrap_or_else(|_| i.to_string()),
+                        name: gpu.name().unwrap_or_else(|_| "NVIDIA GPU".into()),
+                        total: m.total,
+                        used: m.used,
+                        programs: memory.iter().map(|(pid, bytes)| (*pid, *bytes)).collect(),
+                    });
                 }
                 for p in processes.iter_mut() {
                     if let Some((sum, n)) = busy.get(&p.pid) {

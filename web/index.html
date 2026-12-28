@@ -83,15 +83,38 @@
           <option value="60">1 min</option><option value="300" selected>5 min</option><option value="900">15 min</option>
           <option value="3600">1 h</option><option value="86400">24 h</option><option value="604800">7 days</option><option value="2592000">30 days</option><option value="7776000">90 days</option></select></label>
         <label><input id="lanes" type="checkbox"> a lane each</label>
+        <label><input id="show-cores" type="checkbox"> CPU threads</label>
+        <label><input id="show-usage" type="checkbox"> programs</label>
         <span class="spacer"></span>
         <label>Export <select id="export-scope"><option value="plotted">plotted sensors</option><option value="all">all sensors</option></select></label>
         <select id="export-format" aria-label="File format"></select>
         <button id="export">Export data</button>
       </div>
       <div id="charts"></div>
-      <div class="panel"><div class="body"><table id="channel-stats" class="lines"></table></div></div>
+      <div class="panel" id="stats-panel"><div class="body"><table id="channel-stats" class="lines"></table></div></div>
+      <div class="panel" id="cores-panel" hidden>
+        <div class="chart-head"><h2>CPU threads</h2><select id="cores-kind" aria-label="What to show"></select>
+          <select id="cores-look" aria-label="How to show it"><option value="map">heat map</option><option value="small">a chart each</option></select></div>
+        <div id="cores" class="plot"></div><div id="cores-key" class="legend"></div></div>
+      <div class="panel" id="usage-panel" hidden>
+        <div class="chart-head"><h2>Used by which program</h2><span id="usage-of"></span></div>
+        <div id="usage" class="plot"></div><div class="body"><table id="usage-table"></table></div></div>
       <div class="panel" id="then"><h2>What was running <span id="then-time"></span></h2><div class="body"><table id="then-table"></table></div></div>
     </div>
+  </section>
+
+  <section id="memory" class="page column" hidden>
+    <div class="panel bar">
+      <span id="memory-tint">Colour <button data-tint="what">what it is</button> <button data-tint="age">since when</button></span>
+      <span id="memory-keys" class="legend"></span>
+    </div>
+    <div class="panel" id="ram-panel"><h2>RAM <span id="ram-sum"></span></h2><div id="ram-map" class="memory-map"></div></div>
+    <div id="card-maps"></div>
+    <div class="panel" id="models-panel" hidden><h2>Loaded models</h2><div class="body"><table id="models"></table></div></div>
+    <div class="panel">
+      <div class="bar"><h2>Who holds it</h2><input id="holder-filter" type="search" placeholder="Search programs" aria-label="Search programs"><span class="spacer"></span><span id="holder-count" class="muted"></span></div>
+      <div class="body"><table id="holders"></table></div></div>
+    <p class="note">The RAM of a program is what only it uses, so ending it gives that much back. Click a box to find it in the list; right-click it for more.</p>
   </section>
 
   <section id="benchmarks" class="page tests" hidden>
@@ -135,6 +158,11 @@
       </div>
     </form>
     <div class="column">
+      <div class="panel" id="quick-panel">
+        <div class="bar"><h2>Benchmark and stress test</h2><span class="spacer"></span><button id="quick-all" class="primary">▶ Benchmark all</button>
+          <label>Stress test for <select id="stress-time"><option value="60">1 min</option><option value="600">10 min</option><option value="1800">30 min</option><option value="3600">1 h</option><option value="28800">8 h</option></select></label>
+          <button id="stress-all">Stress all at once</button></div>
+        <div id="quick"></div></div>
       <div class="panel" id="running-panel"><h2>Now running</h2><div id="running" class="body"></div></div>
       <div class="panel"><h2>Compare <span id="compare-count"></span></h2><div class="body"><div id="comparison"></div>
         <div class="bar"><label>Over time <select id="overlay"></select></label></div><div id="overlay-chart"></div></div></div>
@@ -283,10 +311,15 @@
     <button class="primary">Continue</button>
   </form>
 </dialog>
+<div id="notice" role="status" hidden></div>
 <div id="tooltip" hidden></div>
 <script src="chart.js"></script>
 <script src="app.js"></script>
+<script src="ui.js"></script>
+<script src="usage.js"></script>
+<script src="quick.js"></script>
 <script src="disks.js"></script>
+<script src="memory.js"></script>
 <script src="assistant.js"></script>
 </body>
 </html>

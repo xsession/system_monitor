@@ -5,6 +5,16 @@ Every test checks its own results. A run therefore gives two answers: whether th
 !!! warning
     Tests load the hardware fully. Save your work first, above all on an overclocked or unreliable PC.
 
+## One click
+
+The panel **Benchmark and stress test** needs no settings:
+
+- **Benchmark** measures one part with short runs of 15 seconds: the CPU with one thread and with all, the speed and delay of the RAM, and the arithmetic and memory of each GPU. The card shows the latest score and how it compares with your best one.
+- **Stress test** loads one part fully for the chosen time and checks every result.
+- **Benchmark all** and **Stress all at once** cover everything. The latter loads all parts at the same time, for the power supply and cooling.
+
+They use the [temperature limits](#temperature-limits) from the form on the left, and their runs are saved with the others.
+
 ## The tests
 
 | Test | What it does | Score |

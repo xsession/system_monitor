@@ -45,6 +45,8 @@ pub struct Program {
     pub memory: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_memory: Option<u64>,
 }
 
 /// The busiest programs during `step` milliseconds from `time` on.
@@ -219,6 +221,22 @@ impl Archive {
         None
     }
 
+    /// All records of the busiest programs from `from` up to but not including
+    /// `to`, oldest first, in the resolution that fits.
+    pub fn programs_between(&self, from: u64, to: u64, now: u64) -> Vec<Programs> {
+        let recent = from + (MINUTE_DAYS - 1) * DAY >= now;
+        let tier = if recent && to.saturating_sub(from) <= 2 * DAY { FINE } else { COARSE };
+        let mut out: Vec<Programs> = Vec::new();
+        for day in from / DAY..=to / DAY {
+            let bytes = self.read(tier, day);
+            let list = records(&bytes).0.into_iter().filter(|(kind, _)| *kind == PROGRAMS);
+            let list = list.filter_map(|(_, p)| serde_json::from_slice::<Programs>(p).ok());
+            out.extend(list.filter(|p| (from..to).contains(&p.time)));
+        }
+        out.sort_by_key(|p| p.time);
+        out
+    }
+
     /// The last recording before `time`, at most `within` milliseconds older.
     pub fn before(&self, time: u64, within: u64) -> Option<Moment> {
         let earliest = time.saturating_sub(within);
@@ -266,6 +284,7 @@ struct Usage {
     cpu: f32,
     memory: u64,
     gpu: Option<f32>,
+    gpu_memory: Option<u64>,
 }
 
 /// The slot being filled, and the file it goes to.
@@ -309,9 +328,12 @@ impl Writer {
             for p in list {
                 let u = self.programs.entry(p.label()).or_default();
                 u.cpu += p.cpu;
-                u.memory += p.memory;
+                u.memory += p.held();
                 if let Some(g) = p.gpu {
                     *u.gpu.get_or_insert(0.0) += g;
+                }
+                if let Some(m) = p.gpu_memory {
+                    *u.gpu_memory.get_or_insert(0) += m;
                 }
             }
         }
@@ -328,12 +350,15 @@ impl Writer {
                 cpu: u.cpu / looks as f32,
                 memory: u.memory / u64::from(looks),
                 gpu: u.gpu.map(|g| g / looks as f32),
+                gpu_memory: u.gpu_memory.map(|m| m / u64::from(looks)),
             })
             .collect();
         let mut keep: Vec<String> = Vec::new();
         let mut top = |list: &[Program], n: usize| keep.extend(list.iter().take(n).map(|p| p.name.clone()));
         all.sort_by_key(|p| std::cmp::Reverse(p.memory));
-        top(&all, 2);
+        top(&all, 5);
+        all.sort_by_key(|p| std::cmp::Reverse(p.gpu_memory));
+        top(&all.iter().filter(|p| p.gpu_memory.is_some_and(|m| m >= 1 << 20)).cloned().collect::<Vec<_>>(), 4);
         all.sort_by(|a, b| b.gpu.unwrap_or(0.0).total_cmp(&a.gpu.unwrap_or(0.0)));
         top(&all.iter().filter(|p| p.gpu.is_some_and(|g| g >= 1.0)).cloned().collect::<Vec<_>>(), 3);
         all.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
@@ -524,6 +549,9 @@ mod tests {
         let p = r.archive.programs(START + 61_000).unwrap();
         assert_eq!((p.time, p.programs[0].name.as_str(), p.programs[0].cpu), (START + MINUTE, "game", 50.0));
         assert!(r.archive.programs(START + 20 * DAY).is_none());
+        let all = r.archive.programs_between(START, now, now);
+        assert_eq!(all.iter().map(|p| p.time).collect::<Vec<_>>(), [START, START + MINUTE, START + 5 * MINUTE]);
+        assert_eq!(r.archive.programs_between(START + MINUTE, START + 2 * MINUTE, now).len(), 1);
         let m = r.archive.before(START + 3 * MINUTE, DAY).unwrap();
         assert_eq!((m.time, m.values[0].1[2], m.programs.len()), (START + MINUTE, 119.0, 2));
         std::fs::remove_dir_all(dir).unwrap();

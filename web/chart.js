@@ -64,14 +64,25 @@ const tooltip = {
  * null where nothing was measured. limit: {name, value} or null. A series may
  * have low and high, the extremes behind each value. onpick gets a clicked time.
  */
-function lineChart(host, { times, series, format, limit, zero, binary, label, height = 240, time = (t) => new Date(t).toLocaleTimeString(), onpick }) {
+function lineChart(host, { times, series, format, limit, zero, binary, stack, fixed, label, height = 240, time = (t) => new Date(t).toLocaleTimeString(), onpick }) {
   const width = Math.max(280, host.clientWidth);
   const pad = { l: 66, r: 8, t: 8, b: 18 };
   const root = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": label, tabindex: 0 });
+  if (stack) {
+    // Each line lies on top of those before it, and the area between is its own.
+    const sum = times.map(() => 0);
+    series = series.map((s) => {
+      const low = s.values.map((v, i) => (v === null ? null : sum[i]));
+      s.values.forEach((v, i) => { sum[i] += v ?? 0; });
+      const top = s.values.map((v, i) => (v === null ? null : sum[i]));
+      return { ...s, own: s.values, values: top, low, high: top };
+    });
+  }
   let min = Infinity, max = -Infinity;
   for (const s of series) for (const v of [...s.values, ...(s.low ?? []), ...(s.high ?? [])]) if (v !== null) { if (v < min) min = v; if (v > max) max = v; }
   if (min > max) { min = 0; max = 1; }
-  if (zero) min = Math.min(0, min);
+  if (fixed) [min, max] = fixed;
+  else if (zero) min = Math.min(0, min);
   else if (max - min < 1) { min -= 0.5; max += 0.5; }
   if (limit && limit.value <= max + (max - min)) max = Math.max(max, limit.value);
   const y = ticks(min, max, Math.max(2, Math.floor(height / 42)), binary);
@@ -109,7 +120,7 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
       d += `M${span.map(at(s.high)).join("L")}L${span.reverse().map(at(s.low)).join("L")}Z`;
       start = null;
     }
-    root.append(svg("path", { d, fill: s.color, "fill-opacity": 0.16, stroke: "none" }));
+    root.append(svg("path", { d, fill: s.color, "fill-opacity": stack ? 0.55 : 0.16, stroke: "none" }));
   }
   for (const s of series) {
     let d = "", pen = false;
@@ -118,7 +129,7 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
       d += `${pen ? "L" : "M"}${X(times[i]).toFixed(1)} ${Y(v).toFixed(1)}`;
       pen = true;
     });
-    root.append(svg("path", { d, fill: "none", stroke: s.color, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    root.append(svg("path", { d, fill: "none", stroke: s.color, "stroke-width": stack ? 1 : 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
   }
 
   // The crosshair snaps to the nearest measurement and lists every series.
@@ -133,9 +144,15 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
     const rows = [];
     for (const s of series) {
       const v = s.values[at];
+      if (s.own) {
+        // Only what was really used then; the biggest first.
+        if (s.own[at] > 0) rows.push({ color: s.color, name: s.name, value: format(s.own[at]), by: s.own[at] });
+        continue;
+      }
       if (v !== null) cross.append(svg("circle", { cx: x, cy: Y(v), r: 4, fill: s.color, stroke: css("--surface"), "stroke-width": 2 }));
       rows.push({ color: s.color, name: s.name, value: v === null ? "no data" : format(v) + (s.low ? ` (${format(s.low[at])} to ${format(s.high[at])})` : "") });
     }
+    if (stack) rows.sort((a, b) => b.by - a.by);
     if (limit) rows.push({ name: limit.name, value: format(limit.value) });
     cross.setAttribute("visibility", "visible");
     const box = root.getBoundingClientRect();
@@ -161,6 +178,86 @@ function lineChart(host, { times, series, format, limit, zero, binary, label, he
     show(at < 0 ? times.length - 1 : at + step);
   });
   root.isBusy = () => at >= 0;
+  host.replaceChildren(root);
+  return root;
+}
+
+/**
+ * One row of coloured cells per series, for more lines than a chart can hold.
+ * rows: [{name, id, values}]. The colour runs from `low` to `high`.
+ */
+function heatChart(host, { times, rows, low, high, format, label, time, onpick }) {
+  const STEPS = 12;
+  const width = Math.max(280, host.clientWidth), pad = { l: 66, r: 8, t: 6, b: 18 };
+  const line = Math.max(9, Math.min(20, Math.floor(260 / Math.max(1, rows.length)))), height = pad.t + pad.b + line * rows.length;
+  const root = svg("svg", { class: "chart", viewBox: `0 0 ${width} ${height}`, height, role: "img", "aria-label": label, tabindex: 0 });
+  const t0 = times[0] ?? 0, t1 = Math.max(times.at(-1) ?? 1, t0 + 1000), inner = width - pad.l - pad.r;
+  // Readings are averaged into columns three pixels wide.
+  const columns = Math.max(1, Math.floor(inner / 3)), wide = inner / columns;
+  const column = (t) => Math.min(columns - 1, Math.floor(((t - t0) / (t1 - t0)) * columns));
+  const place = times.map(column);
+  const paths = Array.from({ length: STEPS }, () => "");
+  const cells = rows.map((r, y) => {
+    const sum = new Float64Array(columns), n = new Uint32Array(columns);
+    r.values.forEach((v, i) => { if (v !== null) { sum[place[i]] += v; n[place[i]]++; } });
+    const means = Array.from(sum, (s, i) => (n[i] ? s / n[i] : null));
+    // A reading holds until the next one; only a pause in the recording is empty.
+    for (let i = 0; i + 1 < r.values.length; i++) if (r.values[i] !== null) means.fill(means[place[i]], place[i] + 1, Math.max(place[i] + 1, place[i + 1]));
+    // Neighbours of one colour become one box.
+    const level = means.map((v) => (v === null ? -1 : Math.max(0, Math.min(STEPS - 1, Math.floor(((v - low) / Math.max(1e-9, high - low)) * STEPS)))));
+    for (let x = 0; x < columns;) {
+      let end = x + 1;
+      while (end < columns && level[end] === level[x]) end++;
+      if (level[x] >= 0) paths[level[x]] += `M${(pad.l + x * wide).toFixed(1)} ${pad.t + y * line}h${((end - x) * wide).toFixed(1)}v${line - 1}h${((x - end) * wide).toFixed(1)}z`;
+      x = end;
+    }
+    return means;
+  });
+  paths.forEach((d, i) => { if (d) root.append(svg("path", { d, fill: css("--heat"), "fill-opacity": ((i + 1) / STEPS).toFixed(2) })); });
+  const font = { "font-size": 10, "font-family": "ui-monospace, Consolas, monospace", fill: css("--ink-2") };
+  rows.forEach((r, y) => {
+    if (line < 11 && y % 2) return;
+    const text = svg("text", { x: pad.l - 6, y: pad.t + y * line + line / 2 + 3, "text-anchor": "end", ...font });
+    text.textContent = r.name;
+    root.append(text);
+  });
+  const wanted = Math.max(2, Math.floor(inner / Math.max(130, time(t0).length * 6.2 + 40)));
+  for (let i = 0; i <= wanted; i++) {
+    const text = svg("text", { x: pad.l + (inner * i) / wanted, y: height - 5, "text-anchor": i === 0 ? "start" : i === wanted ? "end" : "middle", ...font });
+    text.textContent = time(t0 + ((t1 - t0) * i) / wanted);
+    root.append(text);
+  }
+  const mark = svg("rect", { fill: "none", stroke: css("--ink"), visibility: "hidden", width: Math.max(3, wide), height: line - 1 });
+  root.append(mark);
+  let at = null;
+  const show = (x, y) => {
+    at = [Math.max(0, Math.min(columns - 1, x)), Math.max(0, Math.min(rows.length - 1, y))];
+    const [cx, cy] = [pad.l + at[0] * wide, pad.t + at[1] * line], box = root.getBoundingClientRect();
+    mark.setAttribute("x", cx);
+    mark.setAttribute("y", cy);
+    mark.setAttribute("visibility", "visible");
+    const v = cells[at[1]][at[0]], all = cells.map((c) => c[at[0]]).filter((c) => c !== null);
+    tooltip.show(box.left + cx + wide, box.top + cy, time(timeAt(at[0])), [{ value: v === null ? "no data" : format(v), name: rows[at[1]].name },
+      ...(all.length > 1 ? [{ value: format(all.reduce((a, b) => a + b, 0) / all.length), name: "all of them" }] : [])]);
+  };
+  const timeAt = (x) => t0 + ((x + 0.5) / columns) * (t1 - t0);
+  const hide = () => { at = null; mark.setAttribute("visibility", "hidden"); tooltip.hide(); };
+  root.addEventListener("pointermove", (e) => {
+    const box = root.getBoundingClientRect(), y = Math.floor((e.clientY - box.top - pad.t) / line);
+    if (e.clientX - box.left < pad.l || y < 0 || y >= rows.length) return hide();
+    show(Math.floor((e.clientX - box.left - pad.l) / wide), y);
+  });
+  root.addEventListener("pointerleave", hide);
+  root.addEventListener("blur", hide);
+  if (onpick) root.addEventListener("click", () => { if (at) onpick(timeAt(at[0])); });
+  root.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && at) onpick?.(timeAt(at[0]));
+    const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    at ? show(at[0] + by[0], at[1] + by[1]) : show(columns - 1, 0);
+  });
+  root.isBusy = () => at !== null;
   host.replaceChildren(root);
   return root;
 }

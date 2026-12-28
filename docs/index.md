@@ -22,6 +22,7 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | Overview | See the most important values at a glance |
 | [Sensors](sensors.md) | Browse every reading with its lowest, highest and average value |
 | [Graphs](graphs.md) | Plot sensors over time and export the data |
+| [Memory](memory.md) | See what fills the RAM and the graphics memory, since when, and get it back |
 | [Tests](benchmarks.md) | Check stability and compare settings |
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
 | [Network](network.md) | See who uses the network or VPN, and spot weak spots, malware and break-ins |

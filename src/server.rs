@@ -23,9 +23,11 @@ use crate::alerts::Rule;
 use crate::disks::surface;
 use crate::export::{self, Format, Table};
 use crate::hub::Hub;
+use crate::memory;
 use crate::network::View;
 use crate::stress::{self, Plan, Runner};
 use crate::tuning::Tuning;
+use crate::usage::Measure;
 
 struct App {
     hub: Arc<Hub>,
@@ -115,6 +117,10 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/api/history", post(history))
         .route("/api/export", post(export_history))
         .route("/api/programs", get(programs))
+        .route("/api/programs/usage", get(program_usage))
+        .route("/api/programs/end", post(end_program))
+        .route("/api/memory", get(memory_map))
+        .route("/api/memory/unload", post(unload))
         .route("/api/network", get(network))
         .route("/api/network/expected", post(expect))
         .route("/api/health", get(health))
@@ -160,6 +166,10 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
     Router::new()
         .route("/", page(include_str!("../web/index.html"), "text/html; charset=utf-8"))
         .route("/app.js", page(include_str!("../web/app.js"), "text/javascript; charset=utf-8"))
+        .route("/ui.js", page(include_str!("../web/ui.js"), "text/javascript; charset=utf-8"))
+        .route("/usage.js", page(include_str!("../web/usage.js"), "text/javascript; charset=utf-8"))
+        .route("/memory.js", page(include_str!("../web/memory.js"), "text/javascript; charset=utf-8"))
+        .route("/quick.js", page(include_str!("../web/quick.js"), "text/javascript; charset=utf-8"))
         .route("/disks.js", page(include_str!("../web/disks.js"), "text/javascript; charset=utf-8"))
         .route("/assistant.js", page(include_str!("../web/assistant.js"), "text/javascript; charset=utf-8"))
         .route("/chart.js", page(include_str!("../web/chart.js"), "text/javascript; charset=utf-8"))
@@ -328,6 +338,50 @@ struct At {
 /// The programs that were busy at some time; null if nothing was recorded.
 async fn programs(State(app): Shared, Query(at): Query<At>) -> Reply {
     Ok(Json(serde_json::to_value(blocking(move || app.hub.programs(at.time)).await?)?))
+}
+
+#[derive(Deserialize)]
+struct Used {
+    of: Measure,
+    seconds: u64,
+}
+
+/// Which programs used most of the processor, a card or the memory over time.
+async fn program_usage(State(app): Shared, Query(q): Query<Used>) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.usage(q.of, q.seconds)).await?)?))
+}
+
+fn may_end(app: &App) -> Result<()> {
+    ensure!(app.hub.config.end_programs, "ending programs is switched off in the settings (end_programs)");
+    Ok(())
+}
+
+/// End a process of the user. Only the dashboard asks for this, after a question.
+async fn end_program(State(app): Shared, Json(e): Json<memory::End>) -> Reply {
+    may_end(&app)?;
+    Ok(Json(json!({ "ended": blocking(move || memory::end(e)).await?? })))
+}
+
+async fn memory_map(State(app): Shared) -> Reply {
+    let read = move || {
+        let mut v = serde_json::to_value(app.hub.memory())?;
+        v["models"] = serde_json::to_value(app.hub.models(false))?;
+        serde_json::Result::Ok(v)
+    };
+    Ok(Json(blocking(read).await??))
+}
+
+#[derive(Deserialize)]
+struct Unload {
+    url: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn unload(State(app): Shared, Json(u): Json<Unload>) -> Reply {
+    may_end(&app)?;
+    blocking(move || app.hub.unload(&u.url, u.name.as_deref())).await??;
+    Ok(Json(json!({})))
 }
 
 async fn health(State(app): Shared) -> Reply {
@@ -630,6 +684,10 @@ mod tests {
             ("index.html", include_str!("../web/index.html")),
             ("app.js", include_str!("../web/app.js")),
             ("disks.js", include_str!("../web/disks.js")),
+            ("ui.js", include_str!("../web/ui.js")),
+            ("usage.js", include_str!("../web/usage.js")),
+            ("memory.js", include_str!("../web/memory.js")),
+            ("quick.js", include_str!("../web/quick.js")),
             ("assistant.js", include_str!("../web/assistant.js")),
             ("chart.js", include_str!("../web/chart.js")),
         ] {
@@ -656,7 +714,31 @@ mod tests {
         assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[("host", "evil.example")]).await, 403);
         assert_eq!(status(app.clone(), "GET", "/api/snapshot", &[("host", "localhost.evil.example")]).await, 403);
         assert_eq!(status(app.clone(), "POST", "/api/stats/reset", &[local]).await, 403);
+        assert_eq!(status(app.clone(), "POST", "/api/programs/end", &[local]).await, 403);
+        assert_eq!(status(app.clone(), "POST", "/api/memory/unload", &[local]).await, 403);
         assert_eq!(status(app, "POST", "/api/stats/reset", &[local, ("x-system-monitor", "1")]).await, 200);
+    }
+
+    #[tokio::test]
+    async fn ending_programs_can_be_switched_off() {
+        let hub = Hub::new(crate::config::Config {
+            data_dir: std::env::temp_dir().join("system-monitor-none"),
+            end_programs: false,
+            ..Default::default()
+        });
+        let options = Options { address: "127.0.0.1".parse().unwrap(), port: 0, token: None };
+        let app = router(hub.clone(), Runner::new(hub), options);
+        for (path, body) in [
+            ("/api/programs/end", r#"{"pid":1,"started":1}"#),
+            ("/api/memory/unload", r#"{"url":"http://127.0.0.1:1"}"#),
+        ] {
+            let r = Request::post(path).header("host", "localhost").header("x-system-monitor", "1");
+            let r = r.header("content-type", "application/json").body(Body::from(body)).unwrap();
+            let r = app.clone().oneshot(r).await.unwrap();
+            assert_eq!(r.status().as_u16(), 400);
+            let text = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+            assert!(String::from_utf8_lossy(&text).contains("switched off"));
+        }
     }
 
     #[tokio::test]

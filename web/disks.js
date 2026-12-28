@@ -92,7 +92,7 @@ function renderVolumes() {
   const line = (path, name, v) => {
     const s = isScan(path);
     const full = v ? v.used / v.total : 0;
-    return el("tr", { class: `data${look?.root === path ? " selected" : ""}` },
+    return el("tr", { class: `data${look?.root === path ? " selected" : ""}`, "data-root": path },
       el("td", { class: "name", title: name }, s ? el("button", { class: "fold", onclick: act(() => openFolder(path, "")) }, path) : path, v ? el("span", { class: "of" }, name) : null),
       el("td", {}, v ? el("div", { class: "meter", title: `${(full * 100).toFixed(0)} % used` }, el("i", { class: full > 0.9 ? "high" : "", style: `width:${full * 100}%` })) : null),
       el("td", { class: "n" }, v ? size(v.used) : size(s.size)), el("td", { class: "n" }, v ? size(v.free) : ""),
@@ -132,7 +132,7 @@ function renderFolder() {
   const names = look.at ? look.at.split("/") : [];
   $("crumbs").replaceChildren(el("button", { onclick: go("") }, look.root), ...names.map((n, i) => el("button", { onclick: go(names.slice(0, i + 1).join("/")) }, n)));
   $("folder-sum").textContent = `${size(look.size)} · ${look.files.toLocaleString()} files`;
-  const row = (r) => el("tr", { class: "data" },
+  const row = (r) => el("tr", { class: "data", ...(r.note ? {} : { "data-at": inside(r.name) }), ...(r.folder ? { "data-folder": "" } : {}) },
     el("td", { class: "name", title: r.name }, r.folder ? el("button", { class: "fold", onclick: go(inside(r.name)) }, `▸ ${r.name}`) : el("span", { class: r.note ? "muted" : "" }, r.name)),
     el("td", {}, el("div", { class: "meter" }, el("i", { style: `width:${look.size ? (r.size / look.size) * 100 : 0}%;background:${r.note ? "var(--axis)" : kindColour(r.kind)}` }))),
     el("td", { class: "n" }, `${look.size ? ((r.size / look.size) * 100).toFixed(1) : 0} %`), el("td", { class: "n" }, size(r.size)),
@@ -151,7 +151,7 @@ function renderFolder() {
   if (look.denied.count) notes.push(`${look.denied.count.toLocaleString()} folders could not be read, so they are missing here: ${look.denied.some.slice(0, 3).join(", ")}${look.denied.count > 3 ? " and others" : ""}. To see them, start System Monitor with administrator rights.`);
   if (look.elsewhere.length) notes.push(`Other drives are not counted: ${look.elsewhere.slice(0, 5).join(", ")}${look.elsewhere.length > 5 ? ` and ${look.elsewhere.length - 5} more` : ""}.`);
   $("folder-notes").replaceChildren(...notes.map((n) => el("p", { class: "note" }, n)));
-  $("biggest").replaceChildren(...(look.biggest.length ? [head("Biggest files", ">Size", ">Changed"), el("tbody", {}, ...look.biggest.map((f) => el("tr", { class: "data" },
+  $("biggest").replaceChildren(...(look.biggest.length ? [head("Biggest files", ">Size", ">Changed"), el("tbody", {}, ...look.biggest.map((f) => el("tr", { class: "data", "data-at": f.at ? `${f.at}/${f.name}` : f.name },
     el("td", { class: "name", title: `${f.at}/${f.name}` }, f.name, f.at !== look.at ? el("button", { class: "fold of", onclick: go(f.at) }, shorten(f.at, 40)) : null),
     el("td", { class: "n" }, size(f.size)), el("td", { class: "n" }, day(f.changed * 1000)))))] : []));
   renderGrowth(go);
@@ -177,7 +177,7 @@ function renderGrowth(go) {
   // A folder's figure leaves out the folders in it that have a line of their own.
   const partly = (a) => look.areas.some((b) => b !== a && (!a.at || b.at.startsWith(`${a.at}/`)));
   const most = Math.max(1, ...look.areas.map((a) => Math.abs(a.bytes)));
-  $("areas").replaceChildren(head("Where", "", ">Change", days >= 0.9 ? ">A day" : "", ">Size now"), el("tbody", {}, ...(look.areas.length ? look.areas.map((a) => el("tr", { class: "data" },
+  $("areas").replaceChildren(head("Where", "", ">Change", days >= 0.9 ? ">A day" : "", ">Size now"), el("tbody", {}, ...(look.areas.length ? look.areas.map((a) => el("tr", { class: "data", "data-at": a.at, "data-folder": "" },
     el("td", { class: "name", title: a.at || look.root }, el("button", { class: "fold", onclick: go(a.at) }, shorten(a.at, 56) || look.root), partly(a) ? el("span", { class: "of" }, "other places in it") : null),
     el("td", {}, el("div", { class: "meter" }, el("i", { style: `width:${(Math.abs(a.bytes) / most) * 100}%;background:var(${a.bytes > 0 ? "--s2" : "--s1"})` }))),
     el("td", { class: "n" }, gain(a.bytes)), el("td", { class: "n" }, aDay(a.bytes)), el("td", { class: "n" }, size(a.size))))
@@ -252,7 +252,7 @@ function drawMap() {
       if (b.w < 2 || b.h < 2) continue;
       const path = at ? `${at}/${b.p.n}` : b.p.n;
       const [fill, opacity] = tint(b.p);
-      const g = svg("g", b.p.c ? { class: "folder", "data-at": path } : {});
+      const g = svg("g", b.p.rest ? {} : { "data-path": path, ...(b.p.c ? { class: "folder", "data-at": path } : {}) });
       g.info = { path, p: b.p };
       const deep = b.p.c?.length && b.w > 26 && b.h > 30;
       g.append(svg("rect", { x: b.x + 0.5, y: b.y + 0.5, width: Math.max(0, b.w - 1), height: Math.max(0, b.h - 1), fill: deep ? "var(--panel2)" : fill, "fill-opacity": deep ? 1 : opacity, stroke: "var(--line)" }));

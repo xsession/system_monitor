@@ -4,7 +4,8 @@ Shows what your computer's hardware is doing, checks its drivers, tests its stab
 
 - **Sensors:** temperatures, clocks, voltages, power, fans, load, memory, drives, network and battery, with lowest, highest and average values
 - **Graphs and export:** plot any sensors together; save data as CSV, Excel, JSON, JSON Lines, TSV, Markdown or HTML, and charts as PNG or SVG
-- **Tests and benchmarks:** CPU, Linpack, RAM, GPU, GPU memory and drive tests that verify every result, stop at a temperature limit, run on a schedule, and compare runs with different settings
+- **Memory:** a map of the RAM and of every graphics card with who holds what and since when; unload models or end programs
+- **Tests and benchmarks:** one-click benchmarks and stress tests; CPU, Linpack, RAM, GPU, GPU memory and drive tests that verify every result, stop at a temperature limit, run on a schedule, and compare runs with different settings
 - **Driver scan:** which device uses which driver and version, what is wrong, and how to fix it
 - **Network and security:** which program or container talks to whom, locally or through a chosen VPN, with live checks for weak spots, malware and break-ins
 - **Disks:** what takes the space, which folders grow and how fast, and a search for bad sectors that only reads

@@ -19,11 +19,17 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::config::Config;
+use crate::memory::Card;
 use crate::model::Reading;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ProcessInfo {
     pub pid: u32,
+    /// Seconds since 1970. Tells it from a later process with the same id.
+    pub started: u64,
+    /// Whether the user may end it from here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
     pub name: String,
     /// The interpreter it is, such as "python".
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,6 +43,11 @@ pub struct ProcessInfo {
     /// Percent of the whole machine, so 100 means every core is busy.
     pub cpu: f32,
     pub memory: u64,
+    /// Memory that nothing else uses, so ending it gives this much back.
+    #[serde(skip)]
+    pub private: Option<u64>,
+    #[serde(skip)]
+    pub swap: Option<u64>,
     /// Bytes read and written per second; None when the system does not tell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk: Option<f64>,
@@ -48,6 +59,11 @@ pub struct ProcessInfo {
 }
 
 impl ProcessInfo {
+    /// Its own memory, or all it uses where the system does not tell them apart.
+    pub fn held(&self) -> u64 {
+        self.private.unwrap_or(self.memory)
+    }
+
     /// What it is counted under: its container, or else its program.
     pub fn group(&self) -> &str {
         self.container.as_deref().or(self.runtime).unwrap_or(&self.name)
@@ -72,6 +88,8 @@ pub struct Poll {
     pub notes: Vec<String>,
     /// All of them. None means "unchanged since the previous poll".
     pub processes: Option<Vec<ProcessInfo>>,
+    /// Memory of the graphics cards, whenever `processes` is there.
+    pub cards: Vec<Card>,
 }
 
 pub trait Provider: Send {

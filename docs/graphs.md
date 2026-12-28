@@ -8,6 +8,18 @@ Point at a chart, or select it and use the arrow keys, to read the exact values.
 
 Click in a chart to see which programs were busy at that time.
 
+Drag the lower edge of a chart to make all charts higher. Right-click a chart to save it or to choose another window.
+
+## CPU threads
+
+**CPU threads** shows every logical CPU over the same window. The heat map has a line for each one, brighter for more; **a chart each** draws them side by side. Choose load, clock or, where each core has a sensor, temperature.
+
+## Programs
+
+**Programs** shows which programs used the CPU, the RAM, the GPU or its memory, stacked on top of each other. The eight that used most have their own colour. The table tells when each used most, and when it was last busy, which means at least a tenth of its own peak.
+
+The last hour is kept in steps of 3 seconds. Longer windows use the [history](#history), which has the busiest programs of each step only, so small ones may be missing. Older recordings have no GPU memory.
+
 ## History
 
 The last hour is kept second by second. Longer ranges come from the disk and survive a restart:

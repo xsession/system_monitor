@@ -150,11 +150,12 @@ const title = (s) => `${s.device} · ${s.name}`;
 
 // ---------------------------------------------------------------- pages
 
-const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", network: "Network", disks: "Disks", health: "Health", alerts: "Alerts", hardware: "Hardware" };
+const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", memory: "Memory", benchmarks: "Tests", drivers: "Drivers", network: "Network", disks: "Disks", health: "Health", alerts: "Alerts", hardware: "Hardware" };
 const ICONS = {
   overview: "M2 2h6v6H2zM10 2h6v3h-6zM10 7h6v9h-6zM2 10h6v6H2z",
   sensors: "M7 10.5V3.5a2 2 0 0 1 4 0v7a3.5 3.5 0 1 1-4 0zM9 6v7",
   graphs: "M2 2v14h14M4.5 12l3-4 3 2 4.5-6",
+  memory: "M2 5h14v8H2zM5 5v3M9 5v3M13 5v3M4 13v2M8 13v2M12 13v2",
   benchmarks: "M3.5 13.5a7 7 0 1 1 11 0M9 10l3.5-4M9 10.5v.01M5 16h8",
   drivers: "M5 5h8v8H5zM7 5V2M11 5V2M7 16v-3M11 16v-3M5 7H2M5 11H2M16 7h-3M16 11h-3",
   network: "M9 2v4M6.5 6h5v4h-5zM9 10v2M3.5 12h11M3.5 12v2M14.5 12v2M2 14h3v2H2zM13 14h3v2h-3z",
@@ -179,7 +180,7 @@ function showPage(name) {
   }
   $("page-name").textContent = PAGES[name];
   tooltip.hide();
-  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), disks: () => loadDisks(), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
+  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), disks: () => loadDisks(), memory: () => loadMemory(), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
   render();
 }
 
@@ -190,7 +191,7 @@ function render() {
   if (page === "overview") renderOverview();
   if (page === "sensors") renderSensors();
   if (page === "graphs") renderGraphs().catch(() => {});
-  if (page === "benchmarks") renderRunning();
+  if (page === "benchmarks") { renderRunning(); renderQuick(); }
   renderFloating();
 }
 
@@ -248,6 +249,7 @@ async function poll() {
     if (wasTesting && !next.test) await loadReports();
     if (page === "network") await loadNetwork();
     if (page === "disks") await followDisks();
+    if (page === "memory") await followMemory();
     if (page === "alerts") renderEvents((await api("api/alerts")).events);
     render();
   } catch {
@@ -315,7 +317,7 @@ function renderPrograms() {
     // One process on its own needs no group around it.
     if (g.count === 1 && all.length && !g.container) {
       const p = all[0];
-      return [el("tr", { class: "data" }, el("td", { class: "name", title: about(p) }, p.script ?? p.name, p.script ? el("span", { class: "of" }, p.runtime) : null), ...cells(p))];
+      return [el("tr", { class: "data", "data-pid": p.pid }, el("td", { class: "name", title: about(p) }, p.script ?? p.name, p.script ? el("span", { class: "of" }, p.runtime) : null), ...cells(p))];
     }
     const open = unfolded[key] ?? Boolean(g.open);
     const toggle = () => { unfolded[key] = !open; store.set("unfolded", unfolded); renderPrograms(); };
@@ -323,7 +325,7 @@ function renderPrograms() {
     return [
       el("tr", { class: "data" }, el("td", { class: "name" }, el("button", { class: "fold", "aria-expanded": String(open), "data-fold": key, onclick: toggle }, `${open ? "▾" : "▸"} ${g.name}`),
         el("span", { class: "of" }, g.container ? `container${g.count > 1 ? ` ×${g.count}` : ""}` : `×${g.count}`)), ...cells(g)),
-      ...shown.map((p) => el("tr", { class: "data inside" }, el("td", { class: "name", title: about(p) }, p.script ?? p.name, el("span", { class: "of" }, g.container && p.script ? p.runtime : p.pid)), ...cells(p))),
+      ...shown.map((p) => el("tr", { class: "data inside", "data-pid": p.pid }, el("td", { class: "name", title: about(p) }, p.script ?? p.name, el("span", { class: "of" }, g.container && p.script ? p.runtime : p.pid)), ...cells(p))),
       open && more > 0 ? el("tr", { class: "inside" }, el("td", { class: "muted", colspan: columns.length + 1 }, `and ${more} more`)) : null,
     ].filter(Boolean);
   });
@@ -336,7 +338,7 @@ function renderPrograms() {
 
 /** A small table of sensors: name, now and highest. */
 function mini(id, list, empty) {
-  $(id).replaceChildren(head("Sensor", ">Now", ">Highest"), el("tbody", {}, ...(list.length ? list.map((s) => el("tr", { class: "data" },
+  $(id).replaceChildren(head("Sensor", ">Now", ">Highest"), el("tbody", {}, ...(list.length ? list.map((s) => el("tr", { class: "data", "data-sensor": s.id },
     el("td", { class: "name", title: title(s) }, title(s)), el("td", { class: `n now${tooHot(s) ? " hot" : ""}` }, format(s.kind, s.value)),
     el("td", { class: "n" }, format(s.kind, s.max)))) : [el("tr", {}, el("td", { colSpan: 3, class: "muted" }, empty))])));
 }
@@ -350,6 +352,7 @@ function renderOverview() {
       t.root = el("div", { class: "tile" }, el("div", { class: "label", title: label }, label), t.value, t.detail, t.spark);
       tileNodes.set(label, t);
     }
+    t.root.dataset.sensor = s.id;
     t.value.textContent = format(s.kind, s.value);
     t.detail.textContent = detail || s.name;
     return t;
@@ -368,7 +371,7 @@ function renderOverview() {
   const threads = own.filter((s) => /^cpu\/\d+\/load$/.test(s.id));
   $("threads").replaceChildren(...threads.map((s) => {
     const n = s.id.split("/")[1], clock = sensor(`cpu/${n}/clock`);
-    return el("div", {}, el("span", { class: "muted" }, n), el("div", { class: "meter" }, el("i", { class: s.value > 85 ? "high" : "", style: `width:${Math.min(100, s.value)}%` })),
+    return el("div", { "data-sensor": s.id }, el("span", { class: "muted" }, n), el("div", { class: "meter" }, el("i", { class: s.value > 85 ? "high" : "", style: `width:${Math.min(100, s.value)}%` })),
       el("span", {}, format("load", s.value)), el("span", { class: "muted" }, clock?.value ? String(Math.round(clock.value)) : ""));
   }));
   $("cpu-summary").textContent = threads.length ? `${threads.length} threads · ${format("load", sensor("cpu/load")?.value)}` : "";
@@ -382,7 +385,7 @@ function renderOverview() {
   const io = groups("io/").map(([d, l]) => el("tr", { class: "data" }, el("td", { class: "name", title: d }, d), ...cells(l, [["/busy", "load"], ["/read", "throughput"], ["/write", "throughput"]])));
   const space = own.filter((s) => s.id.startsWith("disk") && s.kind === "level");
   $("drives").replaceChildren(head("Drive", ">Busy", ">Read", ">Write"), el("tbody", {}, ...io),
-    el("tbody", {}, ...space.map((s) => el("tr", { class: "data" }, el("td", { class: "name", title: title(s) }, s.device),
+    el("tbody", {}, ...space.map((s) => el("tr", { class: "data", "data-sensor": s.id }, el("td", { class: "name", title: title(s) }, s.device),
       el("td", { colSpan: 3 }, el("div", { class: "meter", title: `${format("level", s.value)} full` }, el("i", { class: s.value > 90 ? "high" : "", style: `width:${s.value}%` })))))));
   $("networks").replaceChildren(head("Adapter", ">Down", ">Up"), el("tbody", {}, ...groups("net/").map(([d, l]) => [d, l, (get(l, "/down") ?? 0) + (get(l, "/up") ?? 0)])
     .sort((a, b) => b[2] - a[2]).map(([d, l]) => el("tr", { class: "data" }, el("td", { class: "name", title: d }, d), ...cells(l, [["/down", "throughput"], ["/up", "throughput"]])))));
@@ -478,7 +481,7 @@ function renderSensors() {
         const cells = Array.from({ length: 5 }, (_, i) => el("td", { class: i ? "n" : "n now" }));
         const box = el("input", { type: "checkbox", "aria-label": `Plot ${title(s)}`, onclick: (e) => e.stopPropagation(), onchange: () => togglePlot(s.id, box.checked) });
         const name = el("button", { class: "x", style: "color:inherit;padding:0 2px", onclick: () => inspect(s.id) }, s.name);
-        const root = el("tr", { class: `data${s.hidden ? " is-hidden" : ""}`, title: s.id, onclick: () => inspect(s.id) }, el("td", {}, box, " ", name), ...cells);
+        const root = el("tr", { class: `data${s.hidden ? " is-hidden" : ""}`, "data-sensor": s.id, title: s.id, onclick: () => inspect(s.id) }, el("td", {}, box, " ", name), ...cells);
         root.classList.toggle("selected", s.id === picked);
         body.append(root);
         sensorRows.rows.set(s.id, { cells, box, root });
@@ -535,6 +538,9 @@ let graphKey = "";
 let fetched = { key: "", at: 0, data: null };
 const graphs = new Map();
 async function renderGraphs() {
+  await Promise.all([renderSensorGraphs(), renderCores(), renderUsage()]);
+}
+async function renderSensorGraphs() {
   const chosen = plotted.map(sensor).filter(Boolean);
   const lanes = $("lanes").checked;
   const all = snap.sensors.map((s) => `${s.id}|${s.name}`).join("\n") + "|" + plotted.join("\n") + document.documentElement.dataset.theme;
@@ -550,7 +556,7 @@ async function renderGraphs() {
     const groups = Object.entries(CATEGORIES).map(([c, name]) => el("optgroup", { label: name },
       ...snap.sensors.filter((s) => s.category === c && !s.hidden && !plotted.includes(s.id)).map((s) => el("option", { value: s.id }, title(s)))));
     $("add-sensor").replaceChildren(el("option", { value: "" }, "Add a sensor…"), ...groups.filter((g) => g.children.length));
-    $("channel-list").replaceChildren(...chosen.map((s) => el("label", { title: title(s) },
+    $("channel-list").replaceChildren(...chosen.map((s) => el("label", { title: title(s), "data-sensor": s.id },
       el("input", { type: "checkbox", checked: true, onchange: () => togglePlot(s.id, false) }),
       el("i", { class: "key", style: `background:var(--s${colours.get(s.id)});margin:0` }), el("span", {}, title(s)), el("b", { "data-id": s.id }))));
   }
@@ -574,13 +580,14 @@ async function renderGraphs() {
   if (page !== "graphs") return;
   for (const [k, g] of graphs) if (!charts.some((c) => c.key === k)) { g.root.remove(); graphs.delete(k); }
   if (!graphs.size) $("charts").replaceChildren();
-  const height = Math.max(lanes ? 90 : 150, Math.floor(($("graphs").clientHeight - 210 - 24 * chosen.length) / charts.length) - 60);
+  const height = Math.max(lanes ? 90 : 150, Math.floor(($("graphs").clientHeight - 210 - 24 * chosen.length) / charts.length / ($("show-cores").checked || $("show-usage").checked ? 1.8 : 1)) - 60);
   for (const c of charts) {
     let g = graphs.get(c.key);
     if (!g) {
       g = { host: el("div", { class: "plot" }), legend: el("div", { class: "legend" }) };
       const button = (type) => el("button", { onclick: act(() => saveChart(g, type)) }, type.toUpperCase());
-      g.root = el("div", { class: "panel" }, el("div", { class: "chart-head" }, el("h2", {}, KINDS[c.kind]), button("png"), button("svg")), g.host, g.legend);
+      g.root = el("div", { class: "panel sized" }, el("div", { class: "chart-head" }, el("h2", {}, KINDS[c.kind]), button("png"), button("svg")), g.host, g.legend);
+      stretch(g.root, "--chart", "the charts", 100);
       graphs.set(c.key, g);
       $("charts").append(g.root);
     }
@@ -591,7 +598,7 @@ async function renderGraphs() {
     const limits = new Set(c.sensors.map((s) => s.limit));
     const limit = limits.size === 1 && c.sensors[0].limit !== null ? { name: "Limit", value: c.sensors[0].limit } : null;
     g.chart = lineChart(g.host, {
-      times: data.times, series: g.series, limit, label: `${g.title} over time`, time: (t) => moment(t, seconds), onpick: (t) => showThen(t).catch(fail), format: (v) => format(c.kind, v), height: Math.min(height, 420),
+      times: data.times, series: g.series, limit, label: `${g.title} over time`, time: (t) => moment(t, seconds), onpick: (t) => showThen(t).catch(fail), format: (v) => format(c.kind, v), height: sizes["--chart"] ? Math.max(70, sizes["--chart"] - g.root.offsetHeight + g.host.offsetHeight) : Math.min(height, 420),
       zero: ["load", "level", "throughput", "fan", "power", "count"].includes(c.kind), binary: ["data", "throughput"].includes(c.kind),
     });
     g.legend.replaceChildren(...(g.series.length > 1 ? g.series.map((s) => el("span", {}, el("i", { class: "key", style: `background:${s.color}` }), s.name)) : []));
@@ -600,7 +607,7 @@ async function renderGraphs() {
   $("channel-stats").replaceChildren(head("In the window shown", ">Smallest", ">Largest", ">Swing", ">Mean", ">Points"), el("tbody", {}, ...chosen.map((s) => {
     const known = (list) => (list?.[s.id] ?? []).filter((x) => x !== null), v = known(data.series), f = (x) => format(s.kind, x);
     const [low, high] = [Math.min(...v, ...known(data.low)), Math.max(...v, ...known(data.high))];
-    return el("tr", { class: "data" }, el("td", {}, el("i", { class: "key", style: `background:var(--s${colours.get(s.id)})` }), title(s)),
+    return el("tr", { class: "data", "data-sensor": s.id }, el("td", {}, el("i", { class: "key", style: `background:var(--s${colours.get(s.id)})` }), title(s)),
       ...(v.length ? [f(low), f(high), f(high - low), f(v.reduce((a, b) => a + b, 0) / v.length), String(v.length)] : ["–", "–", "–", "–", "0"]).map((t) => el("td", { class: "n" }, t)));
   })));
 }
@@ -768,6 +775,7 @@ const lowerIsBetter = (unit) => unit.startsWith("ns");
 
 function renderReports() {
   store.set("reports", [...selected]);
+  renderQuick();
   const chosen = reports.filter((r) => selected.has(r.id));
   for (const id of ["export-reports", "delete-reports"]) $(id).disabled = !chosen.length;
   $("compare-count").textContent = chosen.length ? `${chosen.length} chosen` : "";
@@ -803,7 +811,7 @@ function renderReports() {
       const box = el("input", { type: "checkbox", checked: selected.has(r.id), onchange: () => { box.checked ? selected.add(r.id) : selected.delete(r.id); renderReports(); } });
       const watts = [peak(r, "cpu", "power"), peak(r, "gpu", "power")].filter((w) => w !== null);
       const plain = r.outcome === "passed" && r.message === "Every result was correct.";
-      return el("tr", { class: "data" },
+      return el("tr", { class: "data", "data-run": r.id },
         el("td", {}, el("label", {}, box, r.name)),
         el("td", { class: "mono", style: "white-space:nowrap" }, new Date(r.started).toLocaleString()),
         el("td", { title: r.message }, badge(OUTCOMES[r.outcome]), plain ? null : el("small", {}, r.message)),
@@ -1148,7 +1156,7 @@ function renderFloating() {
 // ---------------------------------------------------------------- wiring
 
 for (const [p, name] of Object.entries(PAGES)) {
-  $("rail").append(el("button", { "data-page": p, title: name, "aria-label": name, onclick: () => showPage(p) }, svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: ICONS[p] }))));
+  $("rail").append(el("button", { "data-page": p, title: name, "aria-label": name, onclick: () => showPage(p) }, svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: ICONS[p] })), el("span", {}, name)));
 }
 $("category").append(el("option", { value: "" }, "All categories"), ...Object.entries(CATEGORIES).map(([v, n]) => el("option", { value: v }, n)));
 for (const id of ["export-format", "report-format"]) $(id).append(...Object.entries(FORMATS).map(([v, n]) => el("option", { value: v }, n)));
@@ -1257,9 +1265,11 @@ $("notify").onchange = act(async (e) => {
   store.set("notify", on);
 });
 let resizing;
-addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (page === "benchmarks") renderReports(); render(); }, 150); });
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (page === "benchmarks") renderReports(); if (page === "disks") drawMap(); if (page === "memory") renderMemory(); render(); }, 150); });
 
 (async () => {
+  // The pages in the other files must be there before the first is shown.
+  if (document.readyState === "loading") await new Promise((done) => addEventListener("DOMContentLoaded", done, { once: true }));
   try {
     snap = await api("api/snapshot");
     // First visit: plot temperatures and total load.

@@ -75,6 +75,7 @@ nav:
   - Guide:
       - Sensors: sensors.md
       - Graphs and export: graphs.md
+      - Memory: memory.md
       - Tests and benchmarks: benchmarks.md
       - Driver scan: drivers.md
       - Network and security: network.md
