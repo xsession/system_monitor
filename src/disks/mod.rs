@@ -429,7 +429,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("system-monitor-disks-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::canonicalize(dir).unwrap()
+        // Windows would canonicalize to a "\\?\" path, which is on no known drive.
+        scan::tidy(&dir).unwrap()
     }
 
     fn write(path: &Path, bytes: usize) {
