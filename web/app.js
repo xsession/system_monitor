@@ -150,7 +150,7 @@ const title = (s) => `${s.device} · ${s.name}`;
 
 // ---------------------------------------------------------------- pages
 
-const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", network: "Network", health: "Health", alerts: "Alerts", hardware: "Hardware" };
+const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", benchmarks: "Tests", drivers: "Drivers", network: "Network", disks: "Disks", health: "Health", alerts: "Alerts", hardware: "Hardware" };
 const ICONS = {
   overview: "M2 2h6v6H2zM10 2h6v3h-6zM10 7h6v9h-6zM2 10h6v6H2z",
   sensors: "M7 10.5V3.5a2 2 0 0 1 4 0v7a3.5 3.5 0 1 1-4 0zM9 6v7",
@@ -158,6 +158,7 @@ const ICONS = {
   benchmarks: "M3.5 13.5a7 7 0 1 1 11 0M9 10l3.5-4M9 10.5v.01M5 16h8",
   drivers: "M5 5h8v8H5zM7 5V2M11 5V2M7 16v-3M11 16v-3M5 7H2M5 11H2M16 7h-3M16 11h-3",
   network: "M9 2v4M6.5 6h5v4h-5zM9 10v2M3.5 12h11M3.5 12v2M14.5 12v2M2 14h3v2H2zM13 14h3v2h-3z",
+  disks: "M2 4.5a7 2.5 0 0 1 14 0a7 2.5 0 0 1-14 0M2 4.5v9a7 2.5 0 0 0 14 0v-9M2 9a7 2.5 0 0 0 14 0",
   health: "M2 9h3.5l2-5 3 10 2-5H16",
   alerts: "M4 13V8a5 5 0 0 1 10 0v5l1.5 1.5h-13zM7.5 16.5h3",
   hardware: "M2 3h14v9H2zM6 15.5h6M9 12v3.5",
@@ -178,7 +179,7 @@ function showPage(name) {
   }
   $("page-name").textContent = PAGES[name];
   tooltip.hide();
-  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
+  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), disks: () => loadDisks(), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
   render();
 }
 
@@ -246,6 +247,7 @@ async function poll() {
     $("connection").replaceChildren(el("i", { class: "dot good" }), "connected");
     if (wasTesting && !next.test) await loadReports();
     if (page === "network") await loadNetwork();
+    if (page === "disks") await followDisks();
     if (page === "alerts") renderEvents((await api("api/alerts")).events);
     render();
   } catch {

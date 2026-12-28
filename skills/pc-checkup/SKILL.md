@@ -14,6 +14,7 @@ description: A general check of the PC, and which of the other skills fits. Use 
 | Slow, high load, full memory | pc-is-slow |
 | Hot, loud, throttling | pc-is-hot |
 | Restarts, freezes, crashes | pc-crashes |
+| A drive is nearly full | no skill: call `disk_space`, then again with the `mount` as folder |
 | A device without a driver, or with an old one | pc-drivers |
 | A security finding, unknown connections | pc-security |
 | Which setting or PC is faster | pc-benchmark |

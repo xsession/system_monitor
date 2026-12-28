@@ -123,6 +123,19 @@ pub const TOOLS: &[Tool] = &[
         required: &[],
     },
     Tool {
+        name: "disk_space",
+        title: "Look at the disk space",
+        description: "How full the drives are and how fast they fill up. With `folder`: what takes the space in it, and which folders grew since an earlier scan. Folders and sizes only, never contents.",
+        changes: false,
+        arguments: || {
+            json!({
+                "folder": { "type": "string", "description": "A full path, such as /home. Ask again with a folder from the answer to look deeper" },
+                "scan_again": { "type": "boolean", "description": "Measure the folder now. It can take minutes; without it, the last scan is used" },
+            })
+        },
+        required: &[],
+    },
+    Tool {
         name: "network",
         title: "Look at the network",
         description: "Which programs use the network, their connections and speed, and which ports are open to other devices.",
@@ -242,6 +255,7 @@ const DOCS: &[(&str, &str)] = &[
     ("alerts", include_str!("../../docs/alerts.md")),
     ("network", include_str!("../../docs/network.md")),
     ("health", include_str!("../../docs/health.md")),
+    ("disks", include_str!("../../docs/disks.md")),
     ("drivers", include_str!("../../docs/drivers.md")),
     ("benchmarks", include_str!("../../docs/benchmarks.md")),
     ("assistant", include_str!("../../docs/assistant.md")),
@@ -278,7 +292,7 @@ fn nearest(wrong: &str, sensors: &[SensorView]) -> String {
     rated.into_iter().take(5).map(|(_, id)| id).collect::<Vec<_>>().join(", ")
 }
 
-fn clock(ms: u64) -> String {
+pub(crate) fn clock(ms: u64) -> String {
     let time = Local.timestamp_millis_opt(ms as i64).single();
     time.map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M:%S").to_string())
 }
@@ -403,6 +417,7 @@ impl Bench {
             "hardware" => Ok(self.hardware()),
             "drivers" => Ok(self.driver_report(text(args, "search"), args.get("scan_again") == Some(&json!(true)))),
             "health" => Ok(self.health()),
+            "disk_space" => self.disk_space(text(args, "folder"), args.get("scan_again") == Some(&json!(true))),
             "network" => self.network(text(args, "through"), text(args, "program")),
             "security" => self.security(),
             "alerts" => Ok(self.alerts()),
@@ -642,6 +657,46 @@ impl Bench {
             "drives": all(&h.drives), "slowdowns": all(&h.slowdowns), "setup": all(&h.setup), "services": all(&h.services),
             "incidents": incidents, "harmless_incidents_left_out": quiet, "notes": h.notes,
         })
+    }
+
+    fn disk_space(&self, folder: Option<&str>, again: bool) -> Result<Value> {
+        let disks = &self.hub.disks;
+        let Some(folder) = folder else {
+            ensure!(!again, "say which folder to scan, such as the `mount` of a drive");
+            let size = |v: u64| format_value(Kind::Data, v as f64);
+            let volumes: Vec<_> = crate::disks::volumes(self.hub.archive())
+                .iter()
+                .map(|v| {
+                    let pace = v.growth.map(|(a_day, days)| {
+                        let sign = if a_day < 0.0 { "-" } else { "+" };
+                        format!("{sign}{} a day over the last {days:.0} days", size(a_day.abs() as u64))
+                    });
+                    json!({ "mount": v.mount, "size": size(v.total), "free": size(v.free), "growth": pace, "full_in_days": v.days_left.map(f64::round) })
+                })
+                .collect();
+            let mut out = disks.describe(None)?;
+            out["drives"] = json!(volumes);
+            return Ok(out);
+        };
+        let folder = std::path::Path::new(folder);
+        ensure!(folder.is_absolute(), "give the full path of the folder, such as /home or C:\\Users");
+        if again {
+            disks.start(folder)?;
+        }
+        // Small folders are done at once. For a large one the model asks again.
+        for _ in 0..80 {
+            if disks.running().is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if let Some(p) = disks.running() {
+            let seen = p.seen();
+            return Ok(
+                json!({ "scanning": seen.root, "files_so_far": seen.files, "next": "call disk_space again without scan_again, in a while" }),
+            );
+        }
+        disks.describe(Some(folder))
     }
 
     fn network(&self, through: Option<&str>, program: Option<&str>) -> Result<Value> {
@@ -910,6 +965,8 @@ pub(crate) mod tests {
         assert!(wrong("sensors", json!({ "kind": "heat" })).contains("temperature"));
         assert!(wrong("skill", json!({ "name": "x" })).contains("pc-is-slow"));
         assert!(wrong("test_start", json!({ "test": "cpu", "seconds": 5000 })).contains("at most 600"));
+        assert!(wrong("disk_space", json!({ "folder": "home" })).contains("full path"));
+        assert!(wrong("disk_space", json!({ "folder": std::env::temp_dir().join("no-such-folder") })).contains("scan"));
         assert!(wrong("format_disk", json!({})).contains("there is no tool"));
     }
 

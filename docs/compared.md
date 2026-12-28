@@ -21,6 +21,7 @@ System Monitor covers most of what these two programs do, on more systems, but n
 | Motherboard chips on Windows | Through LibreHardwareMonitor. Reading them directly takes a signed kernel driver |
 | Driver problems and fixes | Yes. Neither of the two does this |
 | Drive failure signs, causes of slowdowns, crash timeline | Yes, see [Health](health.md) |
+| Space by folder, growth over time, search for bad sectors | Yes, see [Disks](disks.md) |
 | Connections per program and VPN, signs of malware and break-ins | Yes, see [Network and security](network.md). Neither of the two does this |
 | Questions in your own words, and a server for AI programs | Yes, with a model of your choice, see [Assistant](assistant.md) |
 | Frame times | Yes, from MangoHud and PresentMon [recordings](benchmarks.md#frame-times). No overlay in games |

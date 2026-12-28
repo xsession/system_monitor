@@ -1,6 +1,7 @@
 //! The dashboard and its JSON API.
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use crate::ai::llm::Change;
 use crate::ai::mcp;
 use crate::ai::tools::Bench;
 use crate::alerts::Rule;
+use crate::disks::surface;
 use crate::export::{self, Format, Table};
 use crate::hub::Hub;
 use crate::network::View;
@@ -116,6 +118,13 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/api/network", get(network))
         .route("/api/network/expected", post(expect))
         .route("/api/health", get(health))
+        .route("/api/disks", get(disks))
+        .route("/api/disks/drives", get(drives))
+        .route("/api/disks/folder", get(disk_folder))
+        .route("/api/disks/trend", get(disk_trend))
+        .route("/api/disks/scan", post(scan_disk).delete(stop_scan))
+        .route("/api/disks/daily", post(measure_daily))
+        .route("/api/disks/surface", post(check_surface).delete(stop_surface))
         .route("/api/updates", post(updates))
         .route("/api/frames", post(frames).layer(DefaultBodyLimit::max(200 << 20)))
         .route("/api/notify/test", post(test_notifications))
@@ -151,6 +160,7 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
     Router::new()
         .route("/", page(include_str!("../web/index.html"), "text/html; charset=utf-8"))
         .route("/app.js", page(include_str!("../web/app.js"), "text/javascript; charset=utf-8"))
+        .route("/disks.js", page(include_str!("../web/disks.js"), "text/javascript; charset=utf-8"))
         .route("/assistant.js", page(include_str!("../web/assistant.js"), "text/javascript; charset=utf-8"))
         .route("/chart.js", page(include_str!("../web/chart.js"), "text/javascript; charset=utf-8"))
         .route("/style.css", page(include_str!("../web/style.css"), "text/css; charset=utf-8"))
@@ -220,6 +230,74 @@ struct Expect {
 async fn expect(State(app): Shared, Json(e): Json<Expect>) -> Reply {
     let watcher = app.hub.watcher().context("the network watch is off")?;
     watcher.expect(&e.key, e.expected)?;
+    Ok(Json(json!({})))
+}
+
+async fn disks(State(app): Shared) -> Reply {
+    Ok(Json(blocking(move || app.hub.disks.state(app.hub.archive())).await?))
+}
+
+/// The physical drives, and what the last search for bad sectors said of each.
+async fn drives(State(app): Shared) -> Reply {
+    let list = move || json!({ "drives": surface::drives(), "past": app.hub.disks.surface.past() });
+    Ok(Json(blocking(list).await?))
+}
+
+#[derive(Deserialize)]
+struct Place {
+    root: PathBuf,
+    /// Names below the root, joined with "/".
+    #[serde(default)]
+    at: String,
+    /// Compare with the scan of this time.
+    since: Option<u64>,
+}
+
+async fn disk_folder(State(app): Shared, Query(p): Query<Place>) -> Reply {
+    Ok(Json(blocking(move || app.hub.disks.look(&p.root, &p.at, p.since)).await??))
+}
+
+async fn disk_trend(State(app): Shared, Query(p): Query<Place>) -> Reply {
+    Ok(Json(blocking(move || app.hub.disks.trend(&p.root, &p.at)).await??))
+}
+
+async fn scan_disk(State(app): Shared, Json(p): Json<Place>) -> Reply {
+    blocking(move || app.hub.disks.start(&p.root)).await??;
+    Ok(Json(json!({})))
+}
+
+async fn stop_scan(State(app): Shared) -> Reply {
+    app.hub.disks.stop();
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Daily {
+    root: PathBuf,
+    on: bool,
+}
+
+async fn measure_daily(State(app): Shared, Json(d): Json<Daily>) -> Reply {
+    blocking(move || app.hub.disks.watch(&d.root, d.on)).await??;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Surface {
+    drive: String,
+    #[serde(default)]
+    quick: bool,
+}
+
+async fn check_surface(State(app): Shared, Json(s): Json<Surface>) -> Reply {
+    // Someone on another device must not make a password window appear here.
+    let ask = app.local_only;
+    blocking(move || app.hub.disks.surface.start(&s.drive, s.quick, ask)).await??;
+    Ok(Json(json!({})))
+}
+
+async fn stop_surface(State(app): Shared) -> Reply {
+    app.hub.disks.surface.stop();
     Ok(Json(json!({})))
 }
 
@@ -543,6 +621,22 @@ mod tests {
         let options = Options { address: address.parse().unwrap(), port: 0, token: token.map(String::from) };
         options.validate().unwrap();
         router(hub.clone(), Runner::new(hub), options)
+    }
+
+    /// The dashboard also runs below a path of another server, so an address must not start at the root.
+    #[test]
+    fn the_dashboard_asks_with_relative_addresses() {
+        for (name, text) in [
+            ("index.html", include_str!("../web/index.html")),
+            ("app.js", include_str!("../web/app.js")),
+            ("disks.js", include_str!("../web/disks.js")),
+            ("assistant.js", include_str!("../web/assistant.js")),
+            ("chart.js", include_str!("../web/chart.js")),
+        ] {
+            for start in ["\"/api", "'/api", "`/api", "src=\"/", "href=\"/"] {
+                assert!(!text.contains(start), "{name} has an address that starts with {start}");
+            }
+        }
     }
 
     async fn status(app: Router, method: &str, path: &str, headers: &[(&str, &str)]) -> u16 {

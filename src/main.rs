@@ -54,6 +54,30 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show what takes the space in a folder, and what grew since an earlier scan
+    Space {
+        /// Folder or drive to scan
+        #[arg(default_value = if cfg!(windows) { "C:\\" } else { "/" })]
+        folder: PathBuf,
+        /// How many folders and files to list
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Search a drive for bad sectors, by reading only; without a drive, list them
+    Surface {
+        /// Such as /dev/sda, or a file with the image of a drive
+        drive: Option<String>,
+        /// Read samples from all over the drive instead of everything
+        #[arg(long)]
+        quick: bool,
+        #[arg(long)]
+        json: bool,
+        /// Print the state as it goes, and end when the input closes. For the dashboard.
+        #[arg(long, hide = true)]
+        feed: bool,
+    },
     /// Ask the system for newer drivers and firmware, without installing any
     Updates {
         #[arg(long)]
@@ -358,6 +382,14 @@ fn run() -> Result<ExitCode> {
                 print_health(&mut out, &health)?;
             }
         }
+        Command::Space { folder, top, json } => {
+            drop(out);
+            space(&config, &folder, top, json)?;
+        }
+        Command::Surface { drive, quick, json, feed } => {
+            drop(out);
+            return surface(drive, quick, json, feed);
+        }
         Command::Updates { json } => {
             eprintln!("Asking the system's update service…");
             let u = system_monitor::updates::check();
@@ -591,6 +623,124 @@ fn serve(config: Config, s: Serve) -> Result<()> {
         println!("Saved {} rows to {}", log.rows, log.path.display());
     }
     Ok(())
+}
+
+fn space(config: &Config, folder: &std::path::Path, top: usize, json: bool) -> Result<()> {
+    use std::io::Write;
+    use system_monitor::disks::Disks;
+    use system_monitor::model::Kind;
+    let disks = Arc::new(Disks::new(&config.data_dir, config.history_days > 0));
+    disks.start(folder)?;
+    let interrupted = interrupt_flag()?;
+    while let Some(p) = disks.running() {
+        if interrupted.load(Relaxed) {
+            disks.stop();
+        }
+        let seen = p.seen();
+        eprint!("\r\x1b[K{} files, {}", seen.files, format_value(Kind::Data, seen.bytes as f64));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    eprintln!("\r\x1b[K");
+    ensure!(!interrupted.load(Relaxed), "stopped");
+    let v = disks.latest()?;
+    let mut out = std::io::stdout().lock();
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&v)?)?;
+        return Ok(());
+    }
+    let size = |v: &serde_json::Value| format_value(Kind::Data, v.as_f64().unwrap_or(0.0));
+    let signed = |v: &serde_json::Value| match v.as_f64().unwrap_or(0.0) {
+        n if n < 0.0 => format!("-{}", format_value(Kind::Data, -n)),
+        n => format!("+{}", format_value(Kind::Data, n)),
+    };
+    let word = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    writeln!(out, "{}  {} in {} files", word(&v["path"]), size(&v["size"]), v["files"])?;
+    for r in list(&v["rows"]).iter().take(top) {
+        let end = if r["folder"] == true { "/" } else { "" };
+        writeln!(out, "{:>12}  {}{end}", size(&r["size"]), word(&r["name"]))?;
+    }
+    writeln!(out, "\nBiggest files")?;
+    for f in list(&v["biggest"]).iter().take(top) {
+        writeln!(
+            out,
+            "{:>12}  {}",
+            size(&f["size"]),
+            std::path::Path::new(&word(&f["at"])).join(word(&f["name"])).display()
+        )?;
+    }
+    if let Some(since) = v["since"].as_i64().and_then(chrono::DateTime::from_timestamp_millis) {
+        writeln!(out, "\nChanged since {}", since.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"))?;
+        for a in list(&v["areas"]).iter().take(top) {
+            let at = word(&a["at"]);
+            writeln!(out, "{:>12}  {}", signed(&a["bytes"]), if at.is_empty() { ".".into() } else { at })?;
+        }
+    }
+    if v["denied"]["count"] != 0 {
+        writeln!(out, "\nNote: {} folders could not be read.", v["denied"]["count"])?;
+    }
+    Ok(())
+}
+
+fn surface(drive: Option<String>, quick: bool, json: bool, feed: bool) -> Result<ExitCode> {
+    use std::io::Write;
+    use system_monitor::disks::surface::{self, Check, State};
+    use system_monitor::model::Kind;
+    let size = |v: u64| format_value(Kind::Data, v as f64);
+    let Some(drive) = drive else {
+        let drives = surface::drives();
+        if json {
+            println!("{}", serde_json::to_string_pretty(&drives)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        let mut out = std::io::stdout().lock();
+        for d in &drives {
+            writeln!(out, "{:<22} {:>11}  {}", d.path, size(d.size), d.name)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let drive = surface::find(&drive)?;
+    let stop = if feed { Arc::new(AtomicBool::new(false)) } else { interrupt_flag()? };
+    if feed {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            stop.store(true, Relaxed);
+        });
+    }
+    let check = surface::check(&drive, quick, &stop, &mut |c: &Check| {
+        if feed {
+            let line = serde_json::to_string(c).unwrap_or_default();
+            let mut out = std::io::stdout().lock();
+            if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+                stop.store(true, Relaxed);
+            }
+        } else {
+            let pace = size((c.done as f64 / c.seconds.max(0.001)) as u64);
+            eprint!("\r\x1b[K{} of {}, {pace}/s, {} unreadable", size(c.done), size(c.total), size(c.bad_bytes));
+        }
+    });
+    if feed {
+        return Ok(ExitCode::SUCCESS);
+    }
+    eprintln!();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&check)?);
+    } else {
+        for (at, length) in &check.bad {
+            println!("Cannot read {} at byte {at}", size(*length));
+        }
+        println!("{} blocks were slow, the longest took {} ms.", check.slow, check.slowest_ms);
+        match (&check.error, check.state) {
+            (Some(e), _) => println!("Not finished: {e}"),
+            (_, State::Stopped) => println!("Stopped early."),
+            _ if check.bad_bytes > 0 => println!("{} cannot be read. Back up this drive now.", size(check.bad_bytes)),
+            _ if quick => println!("All samples could be read."),
+            _ => println!("The whole drive can be read."),
+        }
+    }
+    let good = check.state == State::Finished && check.bad_bytes == 0;
+    Ok(if good { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 fn record(config: Config, seconds: u64, sensors: &[String], output: &std::path::Path) -> Result<()> {

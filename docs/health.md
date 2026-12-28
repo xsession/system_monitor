@@ -17,6 +17,8 @@ It also estimates how long the write endurance lasts at the pace so far. That ne
 
 "No warning signs" does not mean healthy. In a study by Google (2007), more than half of the failed drives had shown none of the strongest signs. In Backblaze's figures (about 2016), 77 % of failed hard drives had at least one error count above zero, and so did 4 % of the working ones. SSDs are less predictable still.
 
+If a [search for bad sectors](disks.md#bad-sectors) found some, that is listed here too.
+
 Drive health needs `smartctl` and administrator rights. See [Sensors](sensors.md#linux).
 
 ## Speed

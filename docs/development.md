@@ -7,6 +7,7 @@
 | `src/providers/` | Sensor sources, one file each |
 | `src/hub.rs` | Polls the sources, keeps statistics and history |
 | `src/drivers/` | Driver scan per system |
+| `src/disks/` | Folder scan, growth, and the search for bad sectors |
 | `src/network.rs`, `src/security.rs` | Connections, and the live checks |
 | `src/stress/` | Tests and the runner that queues, watches and saves them |
 | `src/ai/` | Tools for language models, the MCP server, and the assistant |

@@ -8,6 +8,7 @@ pub mod archive;
 pub mod autostart;
 pub mod config;
 pub mod diary;
+pub mod disks;
 pub mod drivers;
 pub mod export;
 pub mod frames;

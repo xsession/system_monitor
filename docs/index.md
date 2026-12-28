@@ -25,6 +25,7 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | [Tests](benchmarks.md) | Check stability and compare settings |
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
 | [Network](network.md) | See who uses the network or VPN, and spot weak spots, malware and break-ins |
+| [Disks](disks.md) | See what takes the space and how fast it grows, and search for bad sectors |
 | [Health](health.md) | Find failing drives, causes of slowdowns, and what led to a crash |
 | [Assistant](assistant.md) | Ask about this PC in your own words, or connect it to Claude and other AI programs |
 | [Home Assistant](home-assistant.md) | Show this PC's sensors in your smart home |
@@ -42,6 +43,8 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | NVIDIA GPUs | Yes | Yes | No | No |
 | AMD GPUs | With LibreHardwareMonitor | Yes | No | No |
 | Drive health (SMART) | With smartctl | With smartctl, as root | With smartctl | No |
+| Space by folder and growth | Yes | Yes | Yes | No |
+| [Search for bad sectors](disks.md#bad-sectors) | As administrator | Yes | As root, from the command line | No |
 | Battery | Yes | Yes | Yes | Yes |
 | CPU, memory, GPU and drive tests | Yes | Yes | Yes | Yes |
 | Driver scan | Yes | Yes | Extensions only | No |

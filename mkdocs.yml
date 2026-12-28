@@ -78,6 +78,7 @@ nav:
       - Tests and benchmarks: benchmarks.md
       - Driver scan: drivers.md
       - Network and security: network.md
+      - Disks: disks.md
       - Health: health.md
       - Alerts: alerts.md
       - Assistant and MCP: assistant.md

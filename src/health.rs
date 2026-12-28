@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::diary::{self, Entry};
+use crate::disks::surface::Check;
 use crate::drivers::{Finding, Fix, Status};
 use crate::hub::{Hub, SensorView};
 use crate::incidents::{self, Incident};
@@ -37,12 +38,13 @@ pub fn check(hub: &Hub) -> Health {
     let diary = diary::read(&hub.config.data_dir);
     let (mut incidents, mut notes) = incidents::collect(&diary);
     explain_restarts(hub, &diary, &mut incidents);
-    let drives = drives(hub, &sensors);
+    let mut drives = drives(hub, &sensors);
     if drives.is_empty() && !cfg!(target_os = "android") {
         let how = if cfg!(windows) { "as administrator" } else { "as root" };
         notes
             .push(format!("No drive tells its condition. That needs smartmontools, and System Monitor started {how}."));
     }
+    drives.extend(hub.disks.surface.past().iter().filter_map(unreadable));
     let slowdowns = slowdowns(hub, &sensors, &mut notes);
     let shaky = |i: &Incident| {
         i.kind == incidents::Kind::Restart || (i.kind == incidents::Kind::Hardware && i.status <= Status::Warning)
@@ -151,6 +153,18 @@ fn judge(name: String, value: &dyn Fn(&str) -> Option<f64>, oldest: &dyn Fn(&str
         lines.insert(0, "No warning signs. Drives can fail without any, so keep backups.".into());
     }
     Finding { title: name, status, detail: lines.join(" "), fixes }
+}
+
+/// What the last search for bad sectors found on a drive.
+fn unreadable(check: &Check) -> Option<Finding> {
+    let when = chrono::DateTime::from_timestamp_millis(check.started as i64)?.with_timezone(&chrono::Local);
+    let bytes = format_value(Kind::Data, check.bad_bytes as f64);
+    (check.bad_bytes > 0).then(|| Finding {
+        title: format!("{} ({})", check.name, check.drive),
+        status: Status::Failed,
+        detail: format!("The search for bad sectors on {} could not read {bytes} of it.", when.format("%Y-%m-%d")),
+        fixes: vec![Fix::text("Back up this drive now, then replace it.")],
+    })
 }
 
 fn span(days: f64) -> String {

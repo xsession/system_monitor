@@ -9,6 +9,8 @@ Without a command, `system-monitor` starts the dashboard. Add `--help` to any co
 | `record <file>` | Record sensors to a file. See [export](graphs.md#from-the-command-line) |
 | `drivers` | Scan drivers. `--problems` shows only what needs attention |
 | `health` | Judge the drives, explain slowdowns, list recent crashes. See [Health](health.md) |
+| `space <folder>` | Show what takes the space, and what grew since an earlier scan. See [Disks](disks.md) |
+| `surface <drive>` | Search a drive for bad sectors, by reading only. Without a drive, list them. See [Disks](disks.md#bad-sectors) |
 | `updates` | Ask the system for newer drivers and firmware. See [Drivers](drivers.md#look-for-updates) |
 | `frames <files>` | Judge recordings from MangoHud or PresentMon. See [Tests](benchmarks.md#frame-times) |
 | `info` | Describe the hardware |
@@ -26,7 +28,7 @@ Without a command, `system-monitor` starts the dashboard. Add `--help` to any co
 
 `--config <file>` works with every command and picks another [settings file](settings.md).
 
-`stress`, `schedule` and `watch` exit with 0 only if everything passed. Files are never overwritten.
+`surface` exits with 0 only if the whole drive could be read. `stress`, `schedule` and `watch` exit with 0 only if everything passed. Files are never overwritten.
 
 ## Use it from another device
 

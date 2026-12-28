@@ -194,6 +194,38 @@
     </div>
   </section>
 
+  <section id="disks" class="page column" hidden>
+    <div class="panel">
+      <div class="bar"><h2>Drives</h2><span class="spacer"></span>
+        <form id="scan-form" class="bar"><input id="scan-folder" placeholder="/home, or any other folder" aria-label="Folder to scan" size="30" required spellcheck="false"><button>Scan folder</button></form></div>
+      <div class="wide"><table id="volumes" class="lines"></table></div>
+      <div id="scan-now" class="bar" role="status" hidden></div>
+    </div>
+    <p id="no-scan" class="empty">Scan a drive to see what takes the space on it. Nothing is changed or deleted.</p>
+    <div class="panel" id="map-panel" hidden>
+      <div class="bar"><h2>Map</h2><span id="crumbs"></span><span id="folder-sum" class="mono signal"></span><span class="spacer"></span>
+        <span class="muted">Colour</span><span id="map-tint"><button data-tint="kind">Kind of file</button><button data-tint="growth">Growth</button></span></div>
+      <div id="map"></div>
+      <div id="map-keys" class="legend"></div>
+    </div>
+    <div class="split-disks">
+      <div class="panel" id="folder-panel" hidden><h2>Folder</h2><div class="body"><table id="folder" class="lines"></table><div id="folder-notes"></div><table id="biggest" class="lines"></table></div></div>
+      <div class="column">
+        <div class="panel" id="growth-panel" hidden>
+          <div class="bar"><h2>Growth</h2><span id="growth-sum" class="mono signal"></span><span class="spacer"></span><label id="since-label">since <select id="since"></select></label></div>
+          <div id="trend" class="plot"></div><div id="trend-keys" class="legend"></div>
+          <div class="body"><table id="areas" class="lines"></table></div>
+        </div>
+        <div class="panel" id="surface-panel">
+          <div class="bar"><h2>Bad sectors</h2><select id="surface-drive" aria-label="Drive to check"></select>
+            <button id="surface-quick" title="Reads samples from all over the drive">Quick check</button><button id="surface-full" title="Reads every sector. It can take hours on a large hard disk">Check whole drive</button><button id="surface-stop" class="danger" hidden>Stop</button></div>
+          <p class="note about">Only reads, never writes. The system may ask for your password, because this reads past all file permissions.</p>
+          <div class="body" id="surface"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="alerts" class="page column" hidden>
     <div class="panel">
       <div class="bar"><h2>Rules</h2><span class="spacer"></span><label><input id="notify" type="checkbox"> tell me with a desktop notification</label></div>
@@ -254,6 +286,7 @@
 <div id="tooltip" hidden></div>
 <script src="chart.js"></script>
 <script src="app.js"></script>
+<script src="disks.js"></script>
 <script src="assistant.js"></script>
 </body>
 </html>

@@ -82,6 +82,7 @@ claude mcp add --transport http my-server http://192.168.1.20:8642/mcp \
 | `sensors`, `history` | Values now, and how they changed |
 | `programs` | Busy programs, containers and scripts, now or earlier |
 | `hardware`, `drivers`, `health` | What the PC is made of, and what is wrong with it |
+| `disk_space` | How full the drives are, what takes the space, and which folders grow |
 | `network`, `security` | Connections, open ports, and findings of the live checks |
 | `alerts` | Rules, active alerts and events |
 | `alert_add`, `alert_remove` | Change the rules. **Asks first** |
@@ -108,7 +109,7 @@ They are plain text files in the [`skills` folder](https://github.com/xsession/s
 
 ## What leaves the PC
 
-With a local model: nothing. With Claude, or a model server on another device, your questions and everything the tools return go there. That can be sensor values, names of hardware, programs, scripts and containers, and the addresses that programs are connected to. The same is true for the AI program that you connect over MCP: it sends this to the model that it uses.
+With a local model: nothing. With Claude, or a model server on another device, your questions and everything the tools return go there. That can be sensor values, names of hardware, programs, scripts and containers, names and sizes of folders and files if it looks at the disk space, and the addresses that programs are connected to. The same is true for the AI program that you connect over MCP: it sends this to the model that it uses.
 
 Command lines, serial numbers and the contents of your files are not in it.
 

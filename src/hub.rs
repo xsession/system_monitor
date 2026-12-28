@@ -13,6 +13,7 @@ use crate::alerts::{self, Engine, Event, Rule};
 use crate::archive::{self, Archive, Programs, Recorder, Span};
 use crate::config::Config;
 use crate::diary::{self, SleepWatch};
+use crate::disks::Disks;
 use crate::logger::CsvLog;
 use crate::model::{Category, Kind, Reading};
 use crate::network::Watcher;
@@ -105,6 +106,7 @@ struct State {
 
 pub struct Hub {
     pub config: Config,
+    pub disks: Arc<Disks>,
     state: Mutex<State>,
     alerts: Mutex<Engine>,
     tuning: Mutex<Tuning>,
@@ -141,6 +143,7 @@ impl Hub {
             Err(_) => Tuning::default(),
         };
         Arc::new(Self {
+            disks: Arc::new(Disks::new(&config.data_dir, config.history_days > 0)),
             recorder: Mutex::default(),
             archive: Archive::new(&config.data_dir),
             archive_error: Mutex::default(),
@@ -203,6 +206,7 @@ impl Hub {
             let _ = std::fs::write(&path, kept.join("\n") + "\n");
         }
         lock(&self.alerts).restore(lines.iter().filter_map(|l| serde_json::from_str(l).ok()));
+        self.disks.keep_watching();
         let dir = self.config.data_dir.clone();
         std::thread::spawn(move || {
             diary::trim(&dir);

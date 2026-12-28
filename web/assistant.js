@@ -82,7 +82,7 @@ function entryNode(e, at) {
   const [level, icon] = STEPS[e.state];
   const title = [el("span", { class: `status ${level}`, "data-icon": icon }, e.title), " ", el("span", { class: "muted" }, brief(e.arguments))];
   if (e.state === "asks") {
-    const answer = (yes) => act(async () => { await api("/api/ai/allow", "POST", { step: at, yes }); await refresh(); });
+    const answer = (yes) => act(async () => { await api("api/ai/allow", "POST", { step: at, yes }); await refresh(); });
     return el("div", { class: "finding warning" }, ...title,
       el("div", { class: "bar" }, el("button", { class: "primary", onclick: answer(true) }, "Allow"), el("button", { onclick: answer(false) }, "No")));
   }
@@ -92,7 +92,7 @@ function entryNode(e, at) {
     class: "step", ontoggle: act(async (event) => {
       if (!event.target.open || loaded || e.state === "runs") return;
       loaded = true;
-      const { result } = await api(`/api/ai/steps/${at}`);
+      const { result } = await api(`api/ai/steps/${at}`);
       let text = result;
       try { text = JSON.stringify(JSON.parse(result), null, 2); } catch { /* plain text */ }
       inside.textContent = text;
@@ -131,7 +131,7 @@ function drawChat(entries) {
 }
 
 async function refresh() {
-  const c = await api(`/api/ai${chat.version === null ? "" : `?known=${chat.version}`}`);
+  const c = await api(`api/ai${chat.version === null ? "" : `?known=${chat.version}`}`);
   chat.version = c.version;
   if (!c.entries) return;
   chat.running = c.running;
@@ -151,7 +151,7 @@ async function follow() {
 
 async function ask(text) {
   if (chat.settings.provider === "off") return showSettings(true);
-  await api("/api/ai/send", "POST", { text });
+  await api("api/ai/send", "POST", { text });
   $("chat-text").value = "";
   await follow();
   $("chat-log").scrollTop = $("chat-log").scrollHeight;
@@ -163,7 +163,7 @@ async function toggleChat(open = $("chat").hidden) {
   store.set("chat", open);
   dispatchEvent(new Event("resize"));
   if (!open) return;
-  chat.settings ??= await api("/api/ai/settings");
+  chat.settings ??= await api("api/ai/settings");
   showSettings(chat.settings.provider === "off");
   await follow();
   if (chat.settings.provider !== "off") $("chat-text").focus();
@@ -227,7 +227,7 @@ function chosen() {
 const tell = (...what) => $("chat-tested").replaceChildren(...what);
 
 async function saveSettings(extra = {}) {
-  chat.settings = await api("/api/ai/settings", "PUT", { ...chosen(), ...extra });
+  chat.settings = await api("api/ai/settings", "PUT", { ...chosen(), ...extra });
   showSettings(true);
 }
 
@@ -242,7 +242,7 @@ ai.elements.url.addEventListener("input", settingsHints);
 
 $("ai-find").addEventListener("click", act(async () => {
   tell("Looking …");
-  const found = await api("/api/ai/servers");
+  const found = await api("api/ai/servers");
   if (!found.length) return tell("No model server answers at a usual port. Start Ollama, or the server in LM Studio, and look again.");
   tell(...found.flatMap((s) => s.models.slice(0, 12).map((m) => el("button", {
     type: "button", onclick: () => {
@@ -259,7 +259,7 @@ $("ai-find").addEventListener("click", act(async () => {
 $("ai-models").addEventListener("click", act(async () => {
   tell("Asking the server …");
   try {
-    const models = await api("/api/ai/models", "POST", chosen());
+    const models = await api("api/ai/models", "POST", chosen());
     suggest(ai.elements.provider.value, models);
     tell(models.length ? `The server has: ${models.join(", ")}` : "The server has no model.");
   } catch (e) { tell(el("span", { class: "status critical", "data-icon": "✕" }, e.message)); }
@@ -277,7 +277,7 @@ ai.addEventListener("submit", act(async () => {
     await saveSettings();
     if (chat.settings.provider === "off") return tell("Saved. The assistant is off.");
     tell("Saved. Testing whether the model uses tools; a local model may have to load first …");
-    const t = await api("/api/ai/test", "POST");
+    const t = await api("api/ai/test", "POST");
     tell(t.uses_tools ? el("span", { class: "status good", "data-icon": "✓" }, `It works (${Math.round(t.seconds)} s).`)
       : el("span", { class: "status warning", "data-icon": "!" }, "The model answers but does not use tools, so it cannot look at the PC. Choose a model made for tool use."));
   } catch (e) {
@@ -290,9 +290,9 @@ ai.addEventListener("submit", act(async () => {
 $("ai").addEventListener("click", act(() => toggleChat()));
 $("chat-close").addEventListener("click", act(() => toggleChat(false)));
 $("chat-setup").addEventListener("click", act(() => { tell(); showSettings($("chat-settings").hidden); }));
-$("chat-new").addEventListener("click", act(async () => { await api("/api/ai", "DELETE"); showSettings(false); await follow(); }));
+$("chat-new").addEventListener("click", act(async () => { await api("api/ai", "DELETE"); showSettings(false); await follow(); }));
 $("chat-form").addEventListener("submit", act(async () => {
-  if (chat.running) { await api("/api/ai/stop", "POST"); return follow(); }
+  if (chat.running) { await api("api/ai/stop", "POST"); return follow(); }
   const text = $("chat-text").value.trim();
   if (text) await ask(text);
 }));

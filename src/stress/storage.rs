@@ -20,21 +20,21 @@ const SECTORS: u64 = (BLOCK / SECTOR) as u64;
 /// Unbuffered transfers need memory aligned to the drive's sectors.
 #[derive(Clone, Copy)]
 #[repr(C, align(4096))]
-struct Sector([u64; SECTOR / 8]);
+pub(crate) struct Sector([u64; SECTOR / 8]);
 
-struct Buffer(Vec<Sector>);
+pub(crate) struct Buffer(Vec<Sector>);
 
 impl Buffer {
-    fn new(bytes: usize) -> Self {
+    pub(crate) fn new(bytes: usize) -> Self {
         Self(vec![Sector([0; SECTOR / 8]); bytes / SECTOR])
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         // SAFETY: Sector is plain integers without padding.
         unsafe { std::slice::from_raw_parts(self.0.as_ptr().cast(), self.0.len() * SECTOR) }
     }
 
-    fn bytes_mut(&mut self) -> &mut [u8] {
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8] {
         // SAFETY: as above, and every bit pattern is a valid Sector.
         unsafe { std::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), self.0.len() * SECTOR) }
     }

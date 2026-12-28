@@ -10,6 +10,13 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `POST /api/history` | Past readings: `{"ids": [...], "seconds": 300}`. Over an hour, `low` and `high` hold the extremes |
 | `GET /api/programs?time=<ms>` | The busiest programs at a time, in milliseconds since 1970 |
 | `GET /api/health` | Drives, slowdowns, services and the last 30 days |
+| `GET /api/disks` | Drives with their growth, scans, and what is running |
+| `POST /api/disks/scan`, `DELETE /api/disks/scan` | Scan a folder: `{"root": "/home"}`; stop |
+| `GET /api/disks/folder?root=/home&at=me/video` | One folder of the last scan, and what grew in it. `since` picks the scan to compare with, by its time |
+| `GET /api/disks/trend?root=/home&at=me` | Its size in all kept scans |
+| `POST /api/disks/daily` | Scan every day: `{"root": "/home", "on": true}` |
+| `GET /api/disks/drives` | Physical drives with their partitions and last check |
+| `POST /api/disks/surface`, `DELETE /api/disks/surface` | Search for bad sectors: `{"drive": "/dev/sda", "quick": true}`; stop |
 | `GET /api/network` | Networks, connections, open ports and findings of the live checks |
 | `POST /api/network/expected` | Accept a finding: `{"key": "...", "expected": true}` |
 | `POST /api/export` | The same as a file: add `"format"`. An empty `ids` means all sensors |

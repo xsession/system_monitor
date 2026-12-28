@@ -7,6 +7,7 @@ Shows what your computer's hardware is doing, checks its drivers, tests its stab
 - **Tests and benchmarks:** CPU, Linpack, RAM, GPU, GPU memory and drive tests that verify every result, stop at a temperature limit, run on a schedule, and compare runs with different settings
 - **Driver scan:** which device uses which driver and version, what is wrong, and how to fix it
 - **Network and security:** which program or container talks to whom, locally or through a chosen VPN, with live checks for weak spots, malware and break-ins
+- **Disks:** what takes the space, which folders grow and how fast, and a search for bad sectors that only reads
 - **Health:** drives that are about to fail, what slows the PC down, what is set up badly, and what happened before a crash
 - **Assistant and MCP server:** ask about the PC in your own words, with a local model or Claude, or connect it to Claude Code, LM Studio and other AI programs
 - **Home Assistant and your own scripts:** send sensors over MQTT, and add values from any program
