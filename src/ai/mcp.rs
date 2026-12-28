@@ -429,16 +429,17 @@ mod tests {
 
     #[test]
     fn a_silent_monitor_is_not_an_absent_one() {
-        let source = |url: String| {
+        let source = |url: String, wait: u64| {
             let agent =
-                ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(300))).proxy(None).build();
+                ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(wait))).proxy(None).build();
             Source { config: Config::default(), url, token: None, agent: agent.into(), own: OnceLock::new() }
         };
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        assert!(source(url.clone()).ask_monitor("test_start", &json!({})).is_err());
+        assert!(source(url.clone(), 300).ask_monitor("test_start", &json!({})).is_err());
         drop(listener);
-        assert!(source(url).ask_monitor("test_start", &json!({})).unwrap().is_none());
+        // Windows tries for about two seconds before it reports a closed port.
+        assert!(source(url, 20_000).ask_monitor("test_start", &json!({})).unwrap().is_none());
     }
 
     #[test]

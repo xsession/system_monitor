@@ -257,7 +257,7 @@ pub fn about(skill: &str) -> &str {
 
 /// A skill without its header.
 pub fn body(skill: &str) -> &str {
-    skill.strip_prefix("---\n").and_then(|s| s.split_once("\n---\n")).map_or(skill, |(_, b)| b.trim())
+    skill.strip_prefix("---").and_then(|s| s.split_once("\n---")).map_or(skill, |(_, b)| b.trim())
 }
 
 pub fn find(name: &str) -> Option<&'static Tool> {
@@ -923,6 +923,14 @@ pub(crate) mod tests {
         call(&b, "alert_remove", json!({ "name": "Card is hot" })).unwrap();
         assert!(call(&b, "alert_remove", json!({ "name": "Card is hot" })).is_err());
         let _ = std::fs::remove_dir_all(&b.hub.config.data_dir);
+    }
+
+    #[test]
+    fn a_skill_header_goes_with_any_line_ends() {
+        let skill = "---\nname: x\ndescription: Does it.\n---\n\n# Title\nText\n";
+        assert_eq!((about(skill), body(skill)), ("Does it.", "# Title\nText"));
+        let windows = skill.replace('\n', "\r\n");
+        assert_eq!((about(&windows), body(&windows)), ("Does it.", "# Title\r\nText"));
     }
 
     #[test]
