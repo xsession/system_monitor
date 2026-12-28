@@ -183,13 +183,14 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Hub {
     pub fn new(config: Config) -> Arc<Self> {
-        let rules = match std::fs::read_to_string(config.data_dir.join("alerts.json")) {
+        let mut rules = match std::fs::read_to_string(config.data_dir.join("alerts.json")) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
                 eprintln!("Ignoring invalid alerts.json: {e}");
                 alerts::default_rules()
             }),
             Err(_) => alerts::default_rules(),
         };
+        alerts::renew(&mut rules);
         let tuning = match std::fs::read_to_string(config.data_dir.join("sensors.json")) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
                 eprintln!("Ignoring invalid sensors.json: {e}");

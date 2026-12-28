@@ -1088,9 +1088,11 @@ async function loadAlerts() {
   const choice = form2.elements.sensor.value;
   form2.elements.sensor.replaceChildren(el("option", { value: "" }, "Sensor…"), ...(snap?.sensors ?? []).filter((s) => !s.hidden).map((s) => el("option", { value: s.id }, title(s))));
   form2.elements.sensor.value = choice;
-  const what = (r) => sensor(r.sensor) ? title(sensor(r.sensor))
+  // A star in front takes in the other PCs. The name of the own sensor says what it is.
+  const own = (r) => sensor(r.sensor) ?? sensor(r.sensor.replace(/^\*/, ""));
+  const what = (r) => own(r) ? title(own(r)) + (sensor(r.sensor) ? "" : ", on any PC")
     : r.sensor === "*" ? `Any ${CATEGORIES[r.category] ?? ""} ${(KINDS[r.kind] ?? "sensor").toLowerCase()}` : r.sensor;
-  const kind = (r) => r.kind ?? sensor(r.sensor)?.kind;
+  const kind = (r) => r.kind ?? own(r)?.kind;
   $("rules").replaceChildren(
     el("thead", {}, el("tr", {}, ...["On", "Name", "Sensor", "Condition", ""].map((h) => el("th", {}, h)))),
     el("tbody", {}, ...rules.map((r, i) => el("tr", {},

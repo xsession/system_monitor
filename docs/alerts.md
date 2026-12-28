@@ -23,7 +23,9 @@ Active alerts appear at the top of every page. The Alerts page keeps the last 20
 
 Turn them off or delete them if they do not suit your hardware.
 
-Rules you saved with an older version stay as they are. To get the current ones, delete `alerts.json` from the [data folder](settings.md#data-folder).
+The rules also watch your [other PCs](sensors.md#other-pcs).
+
+Rules you saved with an older version stay as they are, with one exception: the rules for hardware faults, memory errors and malware now cover other PCs too, unless you changed them. To get all current rules, delete `alerts.json` from the [data folder](settings.md#data-folder).
 
 After a restart, alerts that were already up are not sent again.
 

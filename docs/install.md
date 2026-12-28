@@ -105,6 +105,16 @@ WantedBy=multi-user.target
 sudo systemctl enable --now system-monitor
 ```
 
+Everybody who uses this PC can open `http://127.0.0.1:8642`, and the service has root's rights. So the dashboard asks for a token. The service makes one at its first start, and only root can read it:
+
+```sh
+sudo cat /root/.local/share/system-monitor/token
+```
+
+The browser remembers it until you close the tab. Programs that read the [API](api.md) or `/metrics` of this service need it too. To choose the token yourself, set `SYSTEM_MONITOR_TOKEN`, or write one of at least 8 characters into that file and restart the service.
+
+This applies on Linux and macOS whenever System Monitor runs as root, also with `sudo system-monitor`. Older versions did not ask, so update if several people use the PC.
+
 ## Use it like an app
 
 Open the dashboard in Chrome or Edge and choose **Install** in the address bar, or in Safari on a Mac **File > Add to Dock**. It then has its own window and icon. The monitor itself must be running.

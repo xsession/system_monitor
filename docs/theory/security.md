@@ -2,6 +2,8 @@
 
 The dashboard can start tests, end your programs, and shows a lot about your PC. A web server on your own PC also has a special weakness: every website you visit runs in the same browser. This is what protects it.
 
+**Try it:** [Keep it running](../tutorial/keep-running.md) · **Look it up:** [Settings](../settings.md)
+
 ## Closed by default
 
 The server listens on `127.0.0.1` only. Other devices cannot connect at all. To open it to the network you must set an address **and** a token of at least 8 characters. Without the token, it does not start.
@@ -26,7 +28,7 @@ The dashboard can never set a program to run, a phone service or its password. T
 
 - **Listening in.** The connection is not encrypted. In a network you do not trust, use a VPN or an SSH tunnel.
 - **Someone with the token.** They see everything, can end your programs, can start tests, which load the PC, and can ask the assistant, which may cost you money.
-- **Programs on the same PC.** On `127.0.0.1` no token is needed, so other programs and users of this PC can open the dashboard. Set a token if that matters, or keep them from ending your programs with [`end_programs = false`](../memory.md#get-memory-back).
+- **Programs on the same PC.** On `127.0.0.1` no token is needed, so other programs and users of this PC can open the dashboard. Only a monitor that runs as root on Linux or macOS always has one, because it could give away root's rights: [it makes the token itself](../install.md#start-with-the-pc). Set a token if that matters to you elsewhere, or keep them from ending your programs with [`end_programs = false`](../memory.md#get-memory-back).
 
 ## Rights
 

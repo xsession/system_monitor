@@ -231,8 +231,18 @@ function squarify(parts, x, y, w, h, total) {
   return out;
 }
 
-function tint(p) {
+/** Files are not recorded one by one. What a folder gained outside its subfolders is shown on all its files. */
+function ofFiles(folder) {
+  if (folder.g === undefined) return undefined;
+  const inside = (folder.c ?? []).filter((p) => p.c);
+  if (inside.some((p) => p.g === undefined)) return undefined;
+  const sum = (key) => folder[key] - inside.reduce((a, p) => a + p[key], 0);
+  return { g: sum("g"), s: sum("s") };
+}
+
+function tint(p, files) {
   if (mapTint === "kind") return [kindColour(p.k), 0.75];
+  if (p.g === undefined && !p.c && files) p = files;
   if (p.g === undefined) return ["var(--axis)", 0.45];
   // The share of what is there now that came or went.
   const share = Math.min(1, Math.abs(p.g) / Math.max(1, p.s));
@@ -246,12 +256,12 @@ function drawMap() {
   const width = host.clientWidth, height = 340;
   const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": `Map of ${look.path}: the same as the list, as boxes` });
   const letters = (px) => Math.floor((px - 6) / 6.1);
-  const draw = (parts, box, at, total) => {
+  const draw = (parts, box, at, total, files) => {
     const sorted = [...parts].sort((a, b) => b.s - a.s);
     for (const b of squarify(sorted, box.x, box.y, box.w, box.h, total)) {
       if (b.w < 2 || b.h < 2) continue;
       const path = at ? `${at}/${b.p.n}` : b.p.n;
-      const [fill, opacity] = tint(b.p);
+      const [fill, opacity] = tint(b.p, files);
       const g = svg("g", b.p.rest ? {} : { "data-path": path, ...(b.p.c ? { class: "folder", "data-at": path } : {}) });
       g.info = { path, p: b.p };
       const deep = b.p.c?.length && b.w > 26 && b.h > 30;
@@ -262,13 +272,13 @@ function drawMap() {
         g.append(text);
       }
       root.append(g);
-      if (deep) draw(b.p.c, { x: b.x + 2, y: b.y + 14, w: b.w - 4, h: b.h - 16 }, path, b.p.s);
+      if (deep) draw(b.p.c, { x: b.x + 2, y: b.y + 14, w: b.w - 4, h: b.h - 16 }, path, b.p.s, ofFiles(b.p));
     }
   };
   // What is too small for a box of its own gets one together.
   const rest = look.size - look.map.reduce((a, p) => a + p.s, 0);
   const all = rest > 0 ? [...look.map, { n: "everything smaller", s: rest, k: 8, rest: true }] : look.map;
-  draw(all, { x: 0, y: 0, w: width, h: height }, look.at, Math.max(1, look.size));
+  draw(all, { x: 0, y: 0, w: width, h: height }, look.at, Math.max(1, look.size), ofFiles({ s: look.size, g: look.since ? look.grown : undefined, c: look.map }));
   const under = (e) => e.target.closest("g");
   root.addEventListener("pointermove", (e) => {
     const info = under(e)?.info;

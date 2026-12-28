@@ -1,14 +1,18 @@
 # Disks
 
+*Learn it step by step: [tutorial](tutorial/disks.md). How it works: [theory](theory/disks.md).*
+
 The Disks page answers three questions: what takes the space, what makes it grow, and can the drive still be read everywhere. It never changes or deletes a file.
 
 ## What takes the space
+
+[![The Disks page with the map of a home folder](assets/tutorial/disks.png)](assets/tutorial/disks.png)
 
 Press **Scan** beside a drive, or enter any folder. The result is shown as a map and as a list:
 
 - Each box on the **map** is a folder or file, as large as its share of the space. Click a folder to go into it, and use the path above the map to go back.
 - The **list** shows the folders and files in the open folder, the largest first. The biggest files anywhere below it follow underneath.
-- **Colour** switches the map between the kind of file and growth.
+- **Colour** switches the map between the kind of file and growth. Growth is known for folders, so files take the colour of the folder they are in.
 
 A scan covers one drive. Drives mounted inside it are left out and named below the list. Links are not followed. Files under 1 MiB are added up rather than listed.
 

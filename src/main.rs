@@ -568,8 +568,21 @@ fn wait_for_polls(hub: &Hub, count: u64) {
 }
 
 fn serve(config: Config, s: Serve) -> Result<()> {
-    let options = Options { address: s.address, port: s.port, token: s.token };
+    // An empty variable is no token.
+    let token = s.token.filter(|t| !t.trim().is_empty());
+    #[allow(unused_mut)]
+    let mut options = Options { address: s.address, port: s.port, token };
     options.validate()?;
+    // SAFETY: geteuid has no preconditions.
+    #[cfg(unix)]
+    if options.token.is_none() && unsafe { libc::geteuid() } == 0 {
+        let (token, path) = server::root_token(&config.data_dir).context(
+            "running as root needs a token, so that not every user of this PC can use root's rights; \
+             it could not be saved, so set SYSTEM_MONITOR_TOKEN",
+        )?;
+        println!("Running as root, so the dashboard asks for a token. Read it with: sudo cat '{}'", path.display());
+        options.token = Some(token);
+    }
     #[cfg(windows)]
     if s.background {
         use std::os::windows::process::CommandExt;

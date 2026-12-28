@@ -1,4 +1,4 @@
-# 8. Keep it running
+# 11. Keep it running
 
 History and alerts only work while the monitor runs. So let it start with the PC.
 
@@ -10,7 +10,7 @@ system-monitor autostart on
 
 From the next sign-in on, it runs in the background. Open `http://127.0.0.1:8642` whenever you want to look. `system-monitor autostart off` undoes it.
 
-For a server where nobody signs in, use the [system service](../install.md#start-with-the-pc).
+For a server where nobody signs in, use the [system service](../install.md#start-with-the-pc). It runs as root, so its dashboard asks for a token. The same page says where to find it.
 
 ## Look from your phone
 

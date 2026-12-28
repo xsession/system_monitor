@@ -68,6 +68,34 @@ pub struct Options {
     pub token: Option<String>,
 }
 
+/// The token of a monitor that runs as root without one of its own. Every user of the PC can
+/// reach the dashboard, and would get root's reach through it. Only root can read the file.
+#[cfg(unix)]
+pub fn root_token(folder: &std::path::Path) -> Result<(String, PathBuf)> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let path = folder.join("token");
+    // SAFETY: geteuid has no preconditions.
+    let own = unsafe { libc::geteuid() };
+    if let Ok(m) = std::fs::symlink_metadata(&path) {
+        // What others could read or write is no secret.
+        if m.is_file() && m.uid() == own && m.mode() & 0o077 == 0 {
+            let token = std::fs::read_to_string(&path)?.trim().to_string();
+            if token.len() >= 8 {
+                return Ok((token, path));
+            }
+        }
+        std::fs::remove_file(&path)?;
+    }
+    let mut bytes = [0; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::create_dir_all(folder)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+    writeln!(file, "{token}")?;
+    Ok((token, path))
+}
+
 impl Options {
     pub fn validate(&self) -> Result<()> {
         ensure!(
@@ -758,6 +786,29 @@ mod tests {
 
     async fn status_of_get(path: &str) -> u16 {
         status(app("127.0.0.1", None), "GET", path, &[("host", "localhost")]).await
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn root_gets_a_token_that_only_root_can_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("system-monitor-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (token, path) = root_token(&dir).unwrap();
+        let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((token.len(), mode()), (32, 0o600));
+        assert_eq!(root_token(&dir).unwrap().0, token, "it stays the same after a restart");
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let next = root_token(&dir).unwrap().0;
+        assert!(next != token && mode() == 0o600, "what others could read is replaced");
+
+        // A link may lead to a file that somebody else controls.
+        std::fs::rename(&path, dir.join("other")).unwrap();
+        std::os::unix::fs::symlink(dir.join("other"), &path).unwrap();
+        assert_ne!(root_token(&dir).unwrap().0, next);
+        assert!(std::fs::symlink_metadata(&path).unwrap().is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

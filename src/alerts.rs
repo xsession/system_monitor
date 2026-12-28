@@ -74,6 +74,18 @@ pub fn validate(rules: &[Rule]) -> Result<()> {
     Ok(())
 }
 
+/// Bring saved rules up to date. Three of the usual ones once left out other PCs,
+/// whose sensors begin with `remote/<name>/`. Rules that were changed stay as they are.
+pub fn renew(rules: &mut [Rule]) {
+    let usual = default_rules();
+    for r in rules {
+        let wide = format!("*{}", r.sensor);
+        if usual.iter().any(|u| *u == Rule { sensor: wide.clone(), enabled: u.enabled, ..r.clone() }) {
+            r.sensor = wide;
+        }
+    }
+}
+
 pub fn default_rules() -> Vec<Rule> {
     let rule = |name: &str, category, kind, op, threshold, hold_secs| Rule {
         name: name.into(),
@@ -96,8 +108,8 @@ pub fn default_rules() -> Vec<Rule> {
         enabled: true,
     };
     vec![
-        fault("The processor reported a hardware fault", "errors/mce"),
-        fault("The memory has errors", "errors/edac-uncorrected"),
+        fault("The processor reported a hardware fault", "*errors/mce"),
+        fault("The memory has errors", "*errors/edac-uncorrected"),
         rule("CPU is very hot", Category::Cpu, Kind::Temperature, Op::Above, 95.0, 10),
         rule("GPU is very hot", Category::Gpu, Kind::Temperature, Op::Above, 88.0, 10),
         rule("Drive is hot", Category::Storage, Kind::Temperature, Op::Above, 70.0, 30),
@@ -115,7 +127,7 @@ pub fn default_rules() -> Vec<Rule> {
             hold_secs: 60,
             ..fault("Another PC stopped answering", "remote/*/online")
         },
-        fault("Possible malware or break-in", "security/serious/*"),
+        fault("Possible malware or break-in", "*security/serious/*"),
         Rule {
             kind: Some(Kind::Fan),
             op: Op::Stalls,
@@ -468,6 +480,52 @@ mod tests {
         assert!(e.evaluate(0, &[level("smart/1a/spare", 100.0)]).is_empty());
         assert_eq!(e.evaluate(1, &[level("disk/home/used-percent", 97.0)]).len(), 1);
         assert_eq!(e.evaluate(2, &[level("remote/nas/disk/used-percent", 97.0)]).len(), 1);
+    }
+
+    const FAULTS: [&str; 3] = ["errors/mce", "errors/edac-uncorrected", "security/serious/miner"];
+
+    fn count(id: &str, value: f64) -> Reading {
+        Reading::new(id, "D", "N", Category::Board, Kind::Count, value)
+    }
+
+    #[test]
+    fn faults_of_other_pcs_raise_the_usual_alerts() {
+        for id in FAULTS {
+            for id in [id.to_string(), format!("remote/nas/{id}")] {
+                let mut e = Engine::new(default_rules());
+                assert!(e.evaluate(0, &[count(&id, 0.0)]).is_empty(), "{id}");
+                assert_eq!(e.evaluate(1000, &[count(&id, 1.0)]).len(), 1, "{id}");
+            }
+        }
+        let mut e = Engine::new(default_rules());
+        let others = ["errors/edac-corrected", "remote/nas/errors/edac-corrected", "remote/nas/security/notes/miner"];
+        assert!(e.evaluate(0, &others.map(|id| count(id, 5.0))).is_empty());
+    }
+
+    #[test]
+    fn saved_rules_learn_about_other_pcs_unless_changed() {
+        let narrow = |mut r: Rule| {
+            r.sensor = r.sensor.trim_start_matches('*').into();
+            r
+        };
+        let usual: Vec<Rule> = default_rules()
+            .into_iter()
+            .filter(|r| r.sensor != "*" && FAULTS.iter().any(|id| glob(&r.sensor, id)))
+            .collect();
+        assert_eq!(usual.len(), 3);
+        let mut old: Vec<Rule> = usual.iter().cloned().map(narrow).collect();
+        old[1].enabled = false;
+        renew(&mut old);
+        assert!(old.iter().zip(&usual).all(|(o, u)| o.sensor == u.sensor));
+        assert!(!old[1].enabled, "what was switched off stays off");
+
+        let own = Rule { threshold: 5.0, ..narrow(usual[0].clone()) };
+        let named = Rule { name: "Mine".into(), ..narrow(usual[0].clone()) };
+        let mut kept = vec![own, named];
+        kept.extend(default_rules());
+        let before = kept.clone();
+        renew(&mut kept);
+        assert_eq!(kept, before);
     }
 
     #[test]
