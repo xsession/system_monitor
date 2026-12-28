@@ -2,7 +2,11 @@
 
 A language model knows a lot about PCs, but nothing about yours. This page explains how it gets to know yours without being trusted with it.
 
+**Try it:** [Ask the assistant](../tutorial/assistant.md) · **Look it up:** [Assistant and MCP](../assistant.md)
+
 ## A loop of questions
+
+![The model asks for tools, the monitor carries them out and returns short answers. This repeats until the model can answer.](../assets/theory/assistant.svg)
 
 The model never touches the PC. It can only write text, and some of that text is a request: "call the tool `sensors` with `kind` = `temperature`". System Monitor runs the tool, gives back the result, and asks the model again. This repeats until the model answers without a request.
 

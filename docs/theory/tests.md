@@ -2,9 +2,13 @@
 
 A faulty PC does not always crash. It may also write down a wrong number and carry on. The tests are built to notice exactly that: every one of them **knows the right answer**, or can compute it a second way.
 
+**Try it:** [Test the PC](../tutorial/test.md) · **Look it up:** [Tests and benchmarks](../benchmarks.md)
+
 ## CPU
 
 At the start, a block of work is done: a chain of matrix multiplications that fits into the fastest caches, and rounds of a hash. This result becomes the reference, after five repeats have confirmed it. Then every thread does the same work again and again and compares its result **bit by bit**.
+
+![One block of work gives a reference. Then every thread repeats the same work and compares each result bit by bit.](../assets/theory/test-loop.svg)
 
 The same instructions on the same numbers must give the same bits. A single flipped bit anywhere changes the result, and the hash spreads it over all its bits.
 
@@ -65,6 +69,16 @@ The verdict is reached in this order:
 A wrong result counts even if you stopped the run a moment later. A run that could not check anything never passes.
 
 Before a test starts, a note is written to the disk, and another after it ends. If the first has no second, the PC went down **during the test**, and the [Health page](../health.md) says so.
+
+## Scores
+
+The same runs also measure speed: the work done, divided by the time. A few things keep scores comparable:
+
+- **Every round is the same work**, so a score only says how many rounds fit into a second.
+- **One thread and all threads** are measured apart. One thread shows how fast a core can boost, all threads show what the cooling allows. If all threads of an 8-core processor only reach four times the score of one, heat or power is usually the limit, not the program.
+- **The delay and the speed of the RAM** are different things. The delay hurts programs that jump around in memory, the speed those that go through a lot of it.
+
+The one-click cards compare with your own best run, not with other PCs. A score that falls over months on the same PC says more than any table: often it is dust.
 
 ## What a pass means
 

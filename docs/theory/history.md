@@ -2,6 +2,8 @@
 
 One hundred sensors, read every second for 90 days, would be almost 800 million values. Nobody needs last month second by second, so the monitor keeps recent data fine and old data coarse.
 
+**Try it:** [Watch and record](../tutorial/watch.md) · **Look it up:** [Graphs and export](../graphs.md)
+
 ## Three levels of detail
 
 ![A minute of readings is reduced to its lowest, average and highest value and stored as one row. Fifteen minutes become one coarser row.](../assets/theory/history-tiers.gif)

@@ -1,5 +1,7 @@
 # Alerts
 
+**Try it:** [Get told](../tutorial/alerts.md) · **Look it up:** [Alerts](../alerts.md)
+
 ## Waiting on both sides
 
 A temperature that swings around 95 °C crosses the line many times a minute. Without care, each crossing would be a message. Every rule therefore has a time, and it counts in **both directions**:

@@ -1,5 +1,7 @@
 # Measuring
 
+**Try it:** [First look](../tutorial/first-look.md) · **Look it up:** [Sensors](../sensors.md)
+
 ## One heartbeat
 
 The hub reads all sources, processes the values, and sleeps for the rest of the interval. The interval is one second unless you [change it](../settings.md).
@@ -25,7 +27,9 @@ Some sources are slow. A drive may take seconds to report its health, and anothe
 
 > rate = (counter now − counter before) ÷ time between
 
-CPU load comes from counted working time, network and drive speed from counted bytes, and Intel CPU power on Linux from counted energy. Such a value is the **average over the interval**. A spike of a tenth of a second is therefore flattened. The first reading after the start has nothing to compare with and is missing.
+![The hardware counts up. The rate is the rise between two readings divided by the time between them.](../assets/theory/counter.svg)
+
+CPU load comes from counted working time, network and drive speed from counted bytes, and Intel CPU power on Linux from counted energy. Such a value is the **average over the interval**. A spike of a tenth of a second is therefore flattened. The time between must be the real one: if a reading comes late, the rise is larger, but so is the time. The first reading after the start has nothing to compare with and is missing.
 
 **Counted since the start.** Hardware errors and throttle events. The number itself says little; what matters is whether it grows.
 

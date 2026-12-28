@@ -1,5 +1,7 @@
 # Graphs and export
 
+*Learn it step by step: [tutorial](tutorial/busy-program.md). How it works: [theory](theory/programs.md).*
+
 ## Plot sensors
 
 Pick sensors from the list on the left, or tick them on the Sensors page. Sensors that measure the same thing share a chart, up to eight per chart. Different quantities get separate charts, so each has one honest axis.
@@ -12,9 +14,13 @@ Drag the lower edge of a chart to make all charts higher. Right-click a chart to
 
 ## CPU threads
 
+[![A chart for each CPU thread](assets/tutorial/threads-charts.png)](assets/tutorial/threads-charts.png)
+
 **CPU threads** shows every logical CPU over the same window. The heat map has a line for each one, brighter for more; **a chart each** draws them side by side. Choose load, clock or, where each core has a sensor, temperature.
 
 ## Programs
+
+[![CPU by program over five minutes](assets/tutorial/programs-over-time.png)](assets/tutorial/programs-over-time.png)
 
 **Programs** shows which programs used the CPU, the RAM, the GPU or its memory, stacked on top of each other. The eight that used most have their own colour. The table tells when each used most, and when it was last busy, which means at least a tenth of its own peak.
 

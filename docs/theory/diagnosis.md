@@ -2,6 +2,8 @@
 
 Both pages work like a careful technician. They collect facts from places you could look at yourself, apply fixed rules, and say what they saw. Nothing is learned or guessed, and the same facts always give the same finding.
 
+**Try it:** [Find problems](../tutorial/problems.md) · **Look it up:** [Health](../health.md)
+
 ## Drives
 
 Drives count their own errors (SMART). Most of these numbers mean something different for every maker, so only the few that say something reliable are used:

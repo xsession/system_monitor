@@ -1,5 +1,7 @@
 # Network and security
 
+**Try it:** [Watch the network](../tutorial/network.md) · **Look it up:** [Network and security](../network.md)
+
 ## Whose connection is it?
 
 Every connection belongs to a program, and the system keeps the list. The monitor asks for it every few seconds. On Linux the list also says how many bytes each TCP connection has carried so far. As with all counters, the speed is the difference between two looks, divided by the time between them.
@@ -15,6 +17,8 @@ A VPN looks to the system like one more network card with an address of its own.
 | The VPN's card | VPN |
 | Wi-Fi or cable, other end is a private address | Local network |
 | Wi-Fi or cable, other end is anywhere else | Internet |
+
+![A program's data goes to the VPN's card, is packed by the VPN program and leaves through the Wi-Fi. "Everything" counts it once, at the Wi-Fi.](../assets/theory/vpn.svg)
 
 The VPN packs its traffic and sends it through the Wi-Fi or cable. So the same data passes two cards. *Everything* counts it only once, at the real card. The VPN program itself appears there with a connection to its server.
 

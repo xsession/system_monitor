@@ -1,4 +1,4 @@
-# 6. Watch the network
+# 9. Watch the network
 
 See which programs talk to whom, and what the live checks say.
 
@@ -36,5 +36,8 @@ rm /tmp/xmrig
 ## Accept what is fine
 
 If a finding has a cause you know, press **This is expected**. It moves to the end and stays quiet, also after a restart. **Warn me again** undoes that.
+
+!!! info "What happens inside"
+    How a connection finds its program, and what the live checks look for: [Network and security](../theory/network.md).
 
 More: [Network and security](../network.md). Next: [ask the assistant](assistant.md).

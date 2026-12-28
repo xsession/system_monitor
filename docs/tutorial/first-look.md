@@ -21,7 +21,15 @@ Your browser opens `http://127.0.0.1:8642`. That address means "this PC", so nob
 - **Temperatures** puts the hottest part first. A value turns orange or red as it nears its limit.
 - **The status line** at the bottom says whether the dashboard is connected and whether an alert is up.
 
-On the left are the other pages: Sensors, Graphs, Memory, Tests, Drivers, Network, Disks, Health, Alerts and Hardware. Point at an icon to see its name, or drag the edge of the bar until the names appear. All other bars and panels can be dragged to size as well; a double click brings back the usual size. A right click on nearly anything shows what you can do with it.
+On the left are the other pages: Sensors, Graphs, Memory, Tests, Drivers, Network, Disks, Health, Alerts and Hardware. Point at an icon to see its name.
+
+## Make it yours
+
+![Dragging the side bar until the names appear, opening a menu with a right click, and a double click that resets the bar](../assets/tutorial/arrange.gif)
+
+- **Drag** the edge of the left bar until the names appear. All other bars, lists and charts can be dragged to size as well.
+- **Double-click** an edge to bring back the usual size.
+- **Right-click** nearly anything to see what you can do with it: plot a sensor, end a program, copy a value.
 
 ## Try the buttons on top
 
@@ -32,5 +40,8 @@ On the left are the other pages: Sensors, Graphs, Memory, Tests, Drivers, Networ
 
 !!! question "Is a value missing?"
     On Windows, temperatures of the CPU and the board need [LibreHardwareMonitor](../sensors.md#windows). On Linux, CPU power and drive health need root. If a source could not be read, the Overview says why.
+
+!!! info "What happens inside"
+    Every second, all readings take the same way through the program. [How it works](../theory/index.md) follows one of them.
 
 Next: [watch and record](watch.md).

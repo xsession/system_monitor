@@ -17,6 +17,7 @@
 | `src/server.rs` | Dashboard server and API |
 | `src/android.rs`, `android/` | Android app |
 | `web/` | Dashboard, plain JavaScript without a build step |
+| `tools/docs-media/` | Makes the pictures of this documentation |
 | `packaging/` | Installer files, and the [desktop window](install.md#in-its-own-window) in `packaging/electron/` |
 
 To add a sensor source, implement `Provider` and register it in `src/providers/mod.rs`. Keep sensor ids stable, because alerts and saved graphs refer to them. Wrap anything that may take longer than a few milliseconds in `Background`.
@@ -51,4 +52,6 @@ mkdocs serve
 ```
 
 - `docs/tutorial/` teaches step by step. `docs/theory/` explains how things work. The other pages are for looking things up.
+- A lesson and its theory page link to each other. If you change one, check the other.
+- Diagrams, pictures and clips are made by the scripts in [`tools/docs-media`](https://github.com/xsession/system_monitor/tree/main/tools/docs-media). Remake them when the pages they show change.
 - Pictures show real hardware. Before you add one, check it for names, folders, programs and serial numbers.

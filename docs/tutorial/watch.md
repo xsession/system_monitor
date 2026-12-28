@@ -40,4 +40,7 @@ The same works without the dashboard. This records one minute to a file:
 system-monitor record --seconds 60 --sensor cpu/load load.csv
 ```
 
-More: [Graphs and export](../graphs.md). Next: [test the PC](test.md).
+!!! info "What happens inside"
+    Why a peak never disappears when you zoom out, and how 90 days fit into a few megabytes: [History](../theory/history.md).
+
+More: [Graphs and export](../graphs.md). Next: [find the busy program](busy-program.md).

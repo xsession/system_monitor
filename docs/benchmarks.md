@@ -1,5 +1,7 @@
 # Tests and benchmarks
 
+*Learn it step by step: [tutorial](tutorial/test.md). How it works: [theory](theory/tests.md).*
+
 Every test checks its own results. A run therefore gives two answers: whether the hardware computed correctly, and how fast it was.
 
 !!! warning

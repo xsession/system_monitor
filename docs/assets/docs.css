@@ -1,0 +1,2 @@
+.md-typeset video { width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--md-default-fg-color--lightest); background: #131518; }
+.md-typeset img[src*="/assets/"] { border-radius: 6px; }

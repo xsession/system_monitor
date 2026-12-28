@@ -5,6 +5,9 @@ repo_url: https://github.com/xsession/system_monitor
 repo_name: xsession/system_monitor
 edit_uri: edit/main/docs/
 
+extra_css:
+  - assets/docs.css
+
 theme:
   name: material
   logo: assets/icon.svg
@@ -56,19 +59,25 @@ nav:
       - tutorial/index.md
       - 1. First look: tutorial/first-look.md
       - 2. Watch and record: tutorial/watch.md
-      - 3. Test the PC: tutorial/test.md
-      - 4. Find problems: tutorial/problems.md
-      - 5. Get told: tutorial/alerts.md
-      - 6. Watch the network: tutorial/network.md
-      - 7. Ask the assistant: tutorial/assistant.md
-      - 8. Keep it running: tutorial/keep-running.md
+      - 3. Find the busy program: tutorial/busy-program.md
+      - 4. Free up memory: tutorial/memory.md
+      - 5. Test the PC: tutorial/test.md
+      - 6. Find problems: tutorial/problems.md
+      - 7. Clean up a disk: tutorial/disks.md
+      - 8. Get told: tutorial/alerts.md
+      - 9. Watch the network: tutorial/network.md
+      - 10. Ask the assistant: tutorial/assistant.md
+      - 11. Keep it running: tutorial/keep-running.md
   - How it works:
       - theory/index.md
       - Measuring: theory/measuring.md
       - History: theory/history.md
-      - Alerts: theory/alerts.md
+      - Programs over time: theory/programs.md
+      - Memory: theory/memory.md
       - Tests: theory/tests.md
       - Health and drivers: theory/diagnosis.md
+      - Disks: theory/disks.md
+      - Alerts: theory/alerts.md
       - Network and security: theory/network.md
       - Assistant: theory/assistant.md
       - Protecting the dashboard: theory/security.md

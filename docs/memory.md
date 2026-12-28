@@ -1,8 +1,12 @@
 # Memory
 
+*Learn it step by step: [tutorial](tutorial/memory.md). How it works: [theory](theory/memory.md).*
+
 The Memory page shows who holds the RAM and the memory of each graphics card, how much, and since when. It can also get the memory back.
 
 ## The maps
+
+[![The Memory page with a map of the RAM and one for each graphics card](assets/tutorial/memory.png)](assets/tutorial/memory.png)
 
 Each box is a program, as large as its share. Programs that run as several processes, such as browsers, get a box around their processes. The rest of the RAM has boxes too:
 

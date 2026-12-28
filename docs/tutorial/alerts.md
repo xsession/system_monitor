@@ -1,4 +1,4 @@
-# 5. Get told
+# 8. Get told
 
 You will not watch the dashboard all day. Alerts do it for you.
 
@@ -35,5 +35,8 @@ This uses [ntfy](https://ntfy.sh), a free app that needs no account.
 5. On the **Alerts** page, press **Send a test**. Your phone should show it within seconds.
 
 The messages name the sensor and the busiest programs, and pass through the ntfy server. [`record_programs = false`](../alerts.md#phone-and-chat) leaves the program names out.
+
+!!! info "What happens inside"
+    Why an alert does not flicker, and how messages survive an outage: [Alerts](../theory/alerts.md).
 
 More: [Alerts](../alerts.md), also for Discord, Telegram and others. Next: [watch the network](network.md).

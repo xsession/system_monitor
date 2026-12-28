@@ -1,4 +1,4 @@
-# 4. Find problems
+# 6. Find problems
 
 Two pages look for trouble by themselves. Neither changes anything on your PC.
 
@@ -37,4 +37,7 @@ On the right is what happened in the last 30 days. If your PC restarted by itsel
 
 Press **Save report** at the top. It saves the hardware, the drivers and the sensors as one web page that you can send to someone who helps you. Read it first, because it describes your PC in detail.
 
-More: [Driver scan](../drivers.md) and [Health](../health.md). Next: [get told](alerts.md).
+!!! info "What happens inside"
+    How findings are reached and what they cannot know: [Health and drivers](../theory/diagnosis.md).
+
+More: [Driver scan](../drivers.md) and [Health](../health.md). Next: [clean up a disk](disks.md).

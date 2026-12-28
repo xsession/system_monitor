@@ -1,11 +1,24 @@
-# 3. Test the PC
+# 5. Test the PC
 
 A test loads the hardware and checks every result it computes. You learn two things: whether the PC makes mistakes, and how fast it is.
 
 !!! warning
     Save your work first. A PC that is unstable may freeze or restart during a test.
 
-## Your first run
+## One click
+
+<video controls muted playsinline preload="none" poster="../../assets/tutorial/benchmark.jpg" src="../../assets/tutorial/benchmark.mp4" aria-label="A CPU benchmark with one click, its score, and a stress test"></video>
+
+*Without sound. The runs are sped up.*
+
+1. Open **Tests**. The panel **Benchmark and stress test** has a card each for CPU, RAM and GPU.
+2. Press **Benchmark** on the CPU card. It takes about 40 seconds: a run with one thread, then one with all.
+3. Do it again later. The card compares the score with your best one. Much less than 100 % means that something else was running, or that the PC was hot.
+4. **Stress test** does the same work for longer. This is not about speed but about mistakes: **Wrong results** must stay at 0.
+
+[![The Tests page: the cards on top, all runs compared below](../assets/tutorial/tests.png)](../assets/tutorial/tests.png)
+
+## Your own run
 
 [![Three CPU runs with 2, 4 and 8 threads, then their scores as bars](../assets/tutorial/run-test.gif)](../assets/tutorial/run-test.gif)
 
@@ -50,4 +63,7 @@ Fifteen seconds only show that the test works. To trust a PC, run these:
 
 Press **Add to schedule** instead of **Run** for each of them. Then **Run schedule** does them one after another, for example overnight.
 
-More: [Tests and benchmarks](../benchmarks.md). How they find errors: [How the tests work](../theory/tests.md). Next: [find problems](problems.md).
+!!! info "What happens inside"
+    How a program can notice that the hardware computes wrongly: [Tests](../theory/tests.md).
+
+More: [Tests and benchmarks](../benchmarks.md). Next: [find problems](problems.md).
