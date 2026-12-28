@@ -56,6 +56,28 @@ cargo install --path .
 
 To leave out both Claude and the GPU tests, which bring most of the dependencies, add `--no-default-features`.
 
+## In its own window
+
+From a copy of the source code, a starter script opens the dashboard as a desktop window instead of a browser tab. It uses [Electron](https://www.electronjs.org/).
+
+=== "Windows"
+
+    ```bat
+    starter-electron.bat
+    ```
+
+=== "Linux and macOS"
+
+    ```sh
+    ./starter-electron.sh
+    ```
+
+You need [Node.js](https://nodejs.org) 22.12 or newer. The first start builds System Monitor and downloads Electron (about 120 MB), so it takes some minutes. `--check` does only this preparation.
+
+- If a monitor is already running, the window shows that one, and it goes on when you close the window.
+- Otherwise the script starts one, and closing the window stops it, together with a running test.
+- Without Rust, the script uses an installed `system-monitor`. To use another one, set `SYSTEM_MONITOR_PROGRAM` to its path.
+
 ## Start with the PC
 
 ```sh

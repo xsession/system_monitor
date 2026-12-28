@@ -150,6 +150,9 @@ struct Serve {
     /// Run without a console window (Windows)
     #[arg(long)]
     background: bool,
+    /// Stop when standard input closes, so that a program that started this one takes it along
+    #[arg(long, hide = true, conflicts_with = "background")]
+    stop_with_input: bool,
 }
 
 #[derive(clap::Args)]
@@ -571,8 +574,16 @@ fn serve(config: Config, s: Serve) -> Result<()> {
             }
         };
         let (send, receive) = tokio::sync::oneshot::channel::<()>();
-        let mut send = Some(send);
-        ctrlc::set_handler(move || drop(send.take()))?;
+        let send = Arc::new(std::sync::Mutex::new(Some(send)));
+        let stop = move || drop(send.lock().unwrap_or_else(|e| e.into_inner()).take());
+        if s.stop_with_input {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+                stop();
+            });
+        }
+        ctrlc::set_handler(stop)?;
         server::serve(hub.clone(), options, ready, async { drop(receive.await) }).await
     })?;
     hub.stop();

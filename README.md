@@ -22,7 +22,7 @@ Download an installer from the [releases page](https://github.com/xsession/syste
 cargo run --release
 ```
 
-The dashboard opens at <http://127.0.0.1:8642>.
+The dashboard opens at <http://127.0.0.1:8642>. To have it in a window of its own, run `./starter-electron.sh`, or `starter-electron.bat` on Windows. This needs [Node.js](https://nodejs.org) 22.12 or newer.
 
 ## Documentation
 

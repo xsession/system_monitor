@@ -16,7 +16,7 @@
 | `src/server.rs` | Dashboard server and API |
 | `src/android.rs`, `android/` | Android app |
 | `web/` | Dashboard, plain JavaScript without a build step |
-| `packaging/` | Installer files |
+| `packaging/` | Installer files, and the [desktop window](install.md#in-its-own-window) in `packaging/electron/` |
 
 To add a sensor source, implement `Provider` and register it in `src/providers/mod.rs`. Keep sensor ids stable, because alerts and saved graphs refer to them. Wrap anything that may take longer than a few milliseconds in `Background`.
 

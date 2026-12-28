@@ -1,0 +1,12 @@
+{
+  "name": "system-monitor-window",
+  "productName": "System Monitor",
+  "version": "0.1.0",
+  "description": "Shows the System Monitor dashboard in its own window",
+  "homepage": "https://github.com/xsession/system_monitor",
+  "private": true,
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "45.6.0"
+  }
+}

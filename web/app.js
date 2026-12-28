@@ -168,7 +168,7 @@ let holding = false;
 const sensor = (id) => snap?.sensors.find((s) => s.id === id);
 const local = (s) => !s.id.startsWith("remote/");
 
-function open(name) {
+function showPage(name) {
   page = name;
   store.set("page", name);
   for (const p of Object.keys(PAGES)) $(p).hidden = p !== name;
@@ -1146,7 +1146,7 @@ function renderFloating() {
 // ---------------------------------------------------------------- wiring
 
 for (const [p, name] of Object.entries(PAGES)) {
-  $("rail").append(el("button", { "data-page": p, title: name, "aria-label": name, onclick: () => open(p) }, svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: ICONS[p] }))));
+  $("rail").append(el("button", { "data-page": p, title: name, "aria-label": name, onclick: () => showPage(p) }, svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: ICONS[p] }))));
 }
 $("category").append(el("option", { value: "" }, "All categories"), ...Object.entries(CATEGORIES).map(([v, n]) => el("option", { value: v }, n)));
 for (const id of ["export-format", "report-format"]) $(id).append(...Object.entries(FORMATS).map(([v, n]) => el("option", { value: v }, n)));
@@ -1266,6 +1266,6 @@ addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout
   } catch (e) { fail(e); }
   plotted ??= [];
   const start = store.get("page", "overview");
-  open(start in PAGES ? start : "overview");
+  showPage(start in PAGES ? start : "overview");
   setTimeout(poll, 500);
 })();
