@@ -505,6 +505,8 @@ mod tests {
         assert_eq!(count(), 1);
         disks.measure_due(now + DAY / 2);
         assert_eq!(count(), 1);
+        // Scans are kept by the millisecond, and a fast PC does two in one.
+        std::thread::sleep(Duration::from_millis(5));
         disks.measure_due(now + 2 * DAY);
         assert_eq!(count(), 2);
         // The choice outlives a restart. Another drive in that place is not measured.
