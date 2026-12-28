@@ -31,7 +31,18 @@ jobs:
       - run: cargo fmt --check
         if: runner.os == 'Linux'
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked 2>&1 | tee "$RUNNER_TEMP/test.log"
+        shell: bash
+      # Logs are only for people who are signed in; notes on the run are for everyone.
+      - name: Name the failed tests
+        if: failure()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/test.log"
+          [ -f "$log" ] || exit 0
+          told=$(tr -d '\r' < "$log" | grep -E -A4 '\.\.\. FAILED$|panicked at|^error' | head -c 3500 || true)
+          told=${told//'%'/%25}
+          echo "::error title=Failed tests::${told//$'\n'/%0A}"
       - run: cargo clippy --locked --no-default-features -- -D warnings
         if: runner.os == 'Linux'
       # The scan and the sensors must at least run on a real system.
