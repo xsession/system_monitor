@@ -439,7 +439,12 @@ mod tests {
         assert!(source(url.clone(), 300).ask_monitor("test_start", &json!({})).is_err());
         drop(listener);
         // Windows tries for about two seconds before it reports a closed port.
-        assert!(source(url, 20_000).ask_monitor("test_start", &json!({})).unwrap().is_none());
+        // On Unix, a program that another test is just starting can hold the port open for a moment.
+        let absent = || matches!(source(url.clone(), 20_000).ask_monitor("test_start", &json!({})), Ok(None));
+        assert!((0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            absent()
+        }));
     }
 
     #[test]

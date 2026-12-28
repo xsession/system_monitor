@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Category, Kind, Reading};
@@ -399,6 +400,9 @@ impl Writer {
     }
 }
 
+/// How long a lock may be held by what is not another System Monitor.
+const PATIENCE: Duration = Duration::from_millis(500);
+
 /// Fills the archive. Only one program at a time may do so.
 pub struct Recorder {
     pub archive: Archive,
@@ -413,7 +417,12 @@ impl Recorder {
         let archive = Archive::new(data_dir);
         std::fs::create_dir_all(&archive.dir).with_context(|| format!("could not create {}", archive.dir.display()))?;
         let lock = File::create(archive.dir.join("lock"))?;
-        lock.try_lock().ok().context("another System Monitor is already recording the history")?;
+        // On Unix, a helper program that is just being started holds a copy of the lock for a moment.
+        let begin = Instant::now();
+        while lock.try_lock().is_err() {
+            ensure!(begin.elapsed() < PATIENCE, "another System Monitor is already recording the history");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(Self { archive, days, writers: [FINE, COARSE].map(Writer::new), pruned: 0, _lock: lock })
     }
 
