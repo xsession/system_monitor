@@ -23,6 +23,11 @@ fn quote(text: &str) -> String {
 
 impl CsvLog {
     pub fn create(path: &Path, readings: &[Reading]) -> Result<Self> {
+        Self::with(path, readings, &[])
+    }
+
+    /// With the given columns in their order, also those of sensors that are not there now.
+    pub fn with(path: &Path, readings: &[Reading], ids: &[String]) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
         }
@@ -30,14 +35,20 @@ impl CsvLog {
         let file = File::create_new(path).with_context(|| format!("could not create {}", path.display()))?;
         let mut out = BufWriter::new(file);
         write!(out, "Time")?;
-        for r in readings {
+        let all: Vec<String> =
+            if ids.is_empty() { readings.iter().map(|r| r.id.clone()).collect() } else { ids.to_vec() };
+        for id in &all {
+            let Some(r) = readings.iter().find(|r| r.id == *id) else {
+                write!(out, ",{}", quote(id))?;
+                continue;
+            };
             let unit = r.kind.unit();
             let unit = if unit.is_empty() { String::new() } else { format!(" [{unit}]") };
             write!(out, ",{}", quote(&format!("{} / {}{unit}", r.device, r.name)))?;
         }
         writeln!(out)?;
         out.flush()?;
-        Ok(Self { path: path.into(), out, columns: readings.iter().map(|r| r.id.clone()).collect(), rows: 0 })
+        Ok(Self { path: path.into(), out, columns: all, rows: 0 })
     }
 
     pub fn path(&self) -> &Path {
@@ -76,6 +87,14 @@ mod tests {
         log.append(0, &[b.clone(), a]).unwrap();
         log.append(1000, &[b]).unwrap();
         assert!(CsvLog::create(&path, &[]).is_err(), "must not overwrite");
+        let own = dir.join("own.csv");
+        let c = Reading::new("c", "C", "Load", Category::Cpu, Kind::Load, 7.0);
+        CsvLog::with(&own, std::slice::from_ref(&c), &["gone".into(), "c".into()])
+            .unwrap()
+            .append(0, std::slice::from_ref(&c))
+            .unwrap();
+        let own = std::fs::read_to_string(own).unwrap();
+        assert!(own.starts_with("Time,gone,C / Load [%]\n") && own.ends_with(",,7\n"), "{own}");
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let lines: Vec<_> = text.lines().collect();

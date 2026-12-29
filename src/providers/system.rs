@@ -136,8 +136,9 @@ impl System {
         for d in self.disks.iter() {
             let fs = d.file_system().to_string_lossy().to_lowercase();
             let total = d.total_space() as f64;
-            let virtual_fs = matches!(fs.as_str(), "squashfs" | "overlay" | "tmpfs" | "iso9660" | "efivarfs");
-            if virtual_fs || total <= 0.0 || !seen.insert(d.name().to_os_string()) {
+            let virtual_fs = matches!(fs.as_str(), "squashfs" | "overlay" | "tmpfs" | "iso9660" | "udf" | "efivarfs");
+            // A disc is always full, and nobody can write to it.
+            if virtual_fs || d.is_read_only() || total <= 0.0 || !seen.insert(d.name().to_os_string()) {
                 continue;
             }
             let mount = d.mount_point().to_string_lossy().into_owned();

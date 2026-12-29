@@ -30,6 +30,8 @@ pub struct Config {
     pub record_programs: bool,
     /// Whether the dashboard may end the user's programs and unload models.
     pub end_programs: bool,
+    /// Whether the dashboard may delete files the user points at, and change partitions.
+    pub delete_files: bool,
     /// Whether to watch connections and look for signs of malware and break-ins.
     pub watch_network: bool,
     /// Values from the user's own programs and files.
@@ -62,6 +64,7 @@ impl Default for Config {
             history_days: 90,
             record_programs: true,
             end_programs: true,
+            delete_files: true,
             watch_network: true,
             script: Vec::new(),
             mqtt: None,

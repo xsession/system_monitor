@@ -129,8 +129,7 @@ function renderMemory() {
   const part = (key) => memory.parts.find((p) => p.key === key)?.bytes ?? 0;
   const free = part("free") + part("cache");
   $("ram-sum").textContent = `${format("data", memory.total - free)} in use of ${format("data", memory.total)}`;
-  const cardHeight = sizes["--memory-map"] ?? 230;
-  drawMemory($("ram-map"), { total: memory.total, height: cardHeight, label: "Map of the RAM", boxes: [
+  drawMemory($("ram-map"), { total: memory.total, height: drawnHeight($("ram-map"), "--memory-map", 230), label: "Map of the RAM", boxes: [
     ...memoryBoxes(memory.holders.map((h) => ({ name: h.name, s: h.ram.bytes, h, held: h.ram, models: modelsOf(h).filter((m) => m.ram) }))),
     { name: `${memory.small.count} small programs`, s: memory.small.bytes, note: "Each holds less than 8 MiB." },
     ...memory.parts.map((p) => ({ name: PARTS[p.key][0], s: p.bytes, part: p.key, note: PARTS[p.key][2] })),
@@ -141,15 +140,20 @@ function renderMemory() {
     cards.dataset.keys = keys;
     cards.replaceChildren(...memory.cards.map((c) => {
       const p = el("div", { class: "panel" }, el("h2", {}, c.name, " ", el("span")), el("div", { class: "memory-map" }));
-      stretch(p, "--memory-map", "the maps", 90);
+      stretch(p, "--card-maps", "the maps", 90, () => renderMemory());
       return p;
     }));
+    cards.style.setProperty("--count", memory.cards.length);
+    splitColumns(cards, "--card-columns", memory.cards.length, "the maps");
   }
+  // All read before the first is drawn: panels side by side are as high as the highest.
+  const heights = memory.cards.map((_, i) => drawnHeight(cards.children[i].querySelector(".memory-map"), "--card-maps", 230));
   memory.cards.forEach((c, i) => {
     const on = memory.holders.flatMap((h) => h.cards.filter((x) => x.card === c.key).map((held) => ({ name: h.name, s: held.bytes, h, held, models: modelsOf(h).filter((m) => m.vram) })));
     const known = on.reduce((a, p) => a + p.s, 0);
     cards.children[i].querySelector("h2 span").textContent = c.total ? `${format("data", c.used)} in use of ${format("data", c.total)}` : `${format("data", c.used)} in use`;
-    drawMemory(cards.children[i].querySelector(".memory-map"), { total: c.total || c.used || 1, height: cardHeight, label: `Map of the memory of ${c.name}`, boxes: [...memoryBoxes(on),
+    const host = cards.children[i].querySelector(".memory-map");
+    drawMemory(host, { total: c.total || c.used || 1, height: heights[i], label: `Map of the memory of ${c.name}`, boxes: [...memoryBoxes(on),
       { name: "Driver and system", s: Math.max(0, c.used - known), part: "other", note: "Kept by the driver, or by programs the driver does not name." },
       { name: "Free", s: Math.max(0, c.total - Math.max(c.used, known)), part: "free", note: PARTS.free[2] }] });
   });
@@ -190,4 +194,4 @@ function renderHolders() {
 
 for (const b of $("memory-tint").children) b.onclick = () => { memoryTint = b.dataset.tint; store.set("memory-tint", memoryTint); renderMemory(); };
 $("holder-filter").oninput = () => { if (memory) renderHolders(); };
-stretch($("ram-panel"), "--memory-map", "the maps", 90);
+stretch($("ram-panel"), "--memory-map", "the map", 90, () => renderMemory());

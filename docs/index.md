@@ -24,14 +24,16 @@ The program is a single file. It reads the sensors, and serves a dashboard to yo
 | [Graphs](graphs.md) | Plot sensors over time and export the data |
 | [Memory](memory.md) | See what fills the RAM and the graphics memory, since when, and get it back |
 | [Tests](benchmarks.md) | Check stability and compare settings |
+| [Projects](projects.md) | Save all that a measurement depends on in one file, and repeat it |
 | [Drivers](drivers.md) | Find devices with missing or failing drivers |
 | [Network](network.md) | See who uses the network or VPN, and spot weak spots, malware and break-ins |
 | [Disks](disks.md) | See what takes the space and how fast it grows, and search for bad sectors |
+| [System](system.md) | Read the log, control services, and change settings of the system or the registry |
 | [Health](health.md) | Find failing drives, causes of slowdowns, and what led to a crash |
 | [Assistant](assistant.md) | Ask about this PC in your own words, or connect it to Claude and other AI programs |
 | [Home Assistant](home-assistant.md) | Show this PC's sensors in your smart home |
 | [Alerts](alerts.md) | Get told here or on your phone when something is wrong |
-| Hardware | See what the machine is made of |
+| [Hardware](hardware.md) | See what the machine is made of, and all that is known of each device |
 
 ## What works where
 

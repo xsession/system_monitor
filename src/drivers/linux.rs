@@ -97,7 +97,7 @@ fn pci_class(class: u32) -> (&'static str, bool) {
     }
 }
 
-fn usb_class(class: u32) -> &'static str {
+pub fn usb_class(class: u32) -> &'static str {
     match class {
         0x01 => "Audio",
         0x02 | 0x0a => "Serial port",

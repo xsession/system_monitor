@@ -13,6 +13,7 @@ pub mod script;
 pub mod smart;
 pub mod system;
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -97,7 +98,7 @@ pub trait Provider: Send {
 }
 
 /// Every provider that applies to this machine and is not disabled.
-pub fn all(config: &Config) -> Vec<Box<dyn Provider>> {
+pub fn all(config: &Config, pace: &Arc<AtomicU64>) -> Vec<Box<dyn Provider>> {
     let mut list: Vec<Box<dyn Provider>> = vec![Box::new(external::External)];
     if config.enabled("system") {
         match system::System::new() {
@@ -145,9 +146,7 @@ pub fn all(config: &Config) -> Vec<Box<dyn Provider>> {
     if config.enabled("lhm")
         && let Some(url) = config.lhm_url.clone()
     {
-        list.push(Box::new(Background::spawn(Duration::from_millis(config.interval_ms), move |out| {
-            lhm::poll(&url, has_nvml, out)
-        })));
+        list.push(Box::new(Background::paced(pace.clone(), 0, move |out| lhm::poll(&url, has_nvml, out))));
     }
     if config.enabled("smart") && !cfg!(target_os = "android") {
         list.push(Box::new(Background::spawn(Duration::from_secs(120), smart::poll)));
@@ -160,8 +159,7 @@ pub fn all(config: &Config) -> Vec<Box<dyn Provider>> {
         list.push(Box::new(Background::spawn(Duration::from_secs(s.seconds), move |out| script::poll(&s, out))));
     }
     for r in config.remotes.clone() {
-        let every = Duration::from_millis(config.interval_ms.max(1000));
-        list.push(Box::new(Background::spawn(every, move |out| remote::poll(&r, out))));
+        list.push(Box::new(Background::paced(pace.clone(), 1000, move |out| remote::poll(&r, out))));
     }
     list
 }
@@ -174,7 +172,12 @@ pub struct Background {
 
 impl Background {
     /// `source` returns false when it failed; it is then retried less often.
-    pub fn spawn(every: Duration, mut source: impl FnMut(&mut Poll) -> bool + Send + 'static) -> Self {
+    pub fn spawn(every: Duration, source: impl FnMut(&mut Poll) -> bool + Send + 'static) -> Self {
+        Self::paced(Arc::new(AtomicU64::new(every.as_millis() as u64)), 0, source)
+    }
+
+    /// As often as `pace` says at that moment, in milliseconds, but not more often than `least`.
+    pub fn paced(pace: Arc<AtomicU64>, least: u64, mut source: impl FnMut(&mut Poll) -> bool + Send + 'static) -> Self {
         let latest = Arc::new(Mutex::new(Poll::default()));
         let shared = Arc::downgrade(&latest);
         std::thread::spawn(move || {
@@ -184,6 +187,7 @@ impl Background {
                 let Some(slot) = shared.upgrade() else { return };
                 *slot.lock().unwrap_or_else(|e| e.into_inner()) = poll;
                 drop(slot);
+                let every = Duration::from_millis(pace.load(Ordering::Relaxed).max(least));
                 std::thread::sleep(if ok { every } else { every.max(Duration::from_secs(15)) });
             }
         });

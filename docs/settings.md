@@ -24,6 +24,9 @@ record_programs = true
 # Whether the dashboard may end your programs and unload models
 end_programs = true
 
+# Whether the dashboard may delete files you point at on the Disks page, and change partitions
+delete_files = true
+
 # Whether to watch connections and look for signs of malware and break-ins
 watch_network = true
 

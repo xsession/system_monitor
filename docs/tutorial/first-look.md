@@ -27,7 +27,8 @@ On the left are the other pages: Sensors, Graphs, Memory, Tests, Drivers, Networ
 
 ![Dragging the side bar until the names appear, opening a menu with a right click, and a double click that resets the bar](../assets/tutorial/arrange.gif)
 
-- **Drag** the edge of the left bar until the names appear. All other bars, lists and charts can be dragged to size as well.
+- Press the first symbol of the left bar to see the **names** of the pages, and again for the symbols only.
+- **Drag** any line between two panels, up and down or sideways, to give one of them more room. The sizes are kept.
 - **Double-click** an edge to bring back the usual size.
 - **Right-click** nearly anything to see what you can do with it: plot a sensor, end a program, copy a value.
 

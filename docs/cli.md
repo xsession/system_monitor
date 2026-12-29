@@ -19,6 +19,7 @@ Without a command, `system-monitor` starts the dashboard. Add `--help` to any co
 | `stress <test>` | Test stability: `cpu`, `linpack`, `memory`, `cpu-ram`, `gpu`, `vram`, `power`, `combined`, `storage`, `latency` or `monitor` |
 | `bench <test>` | Run a test with different settings and compare |
 | `schedule [name]` | Run a schedule saved in the dashboard; without a name, list them |
+| `project <file>` | Measure as a [project](projects.md) says; `--check` only tells what is different here |
 | `watch -- <program>` | Run another program and record the sensors meanwhile |
 | `mcp` | Offer the monitor to AI programs. `--install` sets one up, `--list` shows the tools. See [MCP server](assistant.md#mcp-server) |
 | `report <file>` | Save hardware, drivers and sensors as a web page |

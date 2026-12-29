@@ -37,7 +37,7 @@ To see the growth on the map, press **Growth** above it. The stronger the orange
 
 ## Make room
 
-System Monitor deletes nothing. Right-click a folder and copy its path, then open it in your file manager.
+Right-click a file or folder and choose **Move to the trash**. You are shown what it is and asked first. The room gets free when you empty the trash; **Delete for good** frees it at once. [All entries of the menu](../disks.md#delete-and-open-files)
 
 | Often large | What to do |
 | --- | --- |

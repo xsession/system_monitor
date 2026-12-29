@@ -1,8 +1,13 @@
 //! What takes the room on the drives, how fast it grows, and whether the drives
-//! can still be read everywhere. Nothing here changes or deletes a file.
+//! can still be read everywhere. Only [`files`] changes or deletes a file, when the user asks for it.
 
+pub mod drive;
+pub mod files;
 pub mod growth;
+pub mod parts;
 pub mod scan;
+pub mod startup;
+pub mod stick;
 pub mod surface;
 
 use std::collections::HashMap;
@@ -56,6 +61,9 @@ pub struct Disks {
     problem: Mutex<Option<String>>,
     watched: Mutex<Vec<Watched>>,
     pub surface: Arc<surface::Checker>,
+    pub book: Arc<drive::Book>,
+    pub changer: Arc<parts::Changer>,
+    pub starter: Arc<startup::Starter>,
 }
 
 impl Disks {
@@ -69,6 +77,9 @@ impl Disks {
             problem: Mutex::default(),
             watched: Mutex::new(serde_json::from_str(&watched).unwrap_or_default()),
             surface: Arc::new(surface::Checker::new(data)),
+            book: Arc::new(drive::Book::new(data)),
+            changer: Arc::new(parts::Changer::new(data)),
+            starter: Arc::default(),
         }
     }
 
@@ -128,6 +139,57 @@ impl Disks {
         *lock(&self.running) = None;
     }
 
+    // ------------------------------------------------------------ one file or folder
+
+    /// What must stay for this program to run.
+    fn own(&self) -> Vec<PathBuf> {
+        let real = |p: PathBuf| std::fs::canonicalize(&p).unwrap_or(p);
+        std::env::current_exe().into_iter().chain([self.data.clone()]).map(real).collect()
+    }
+
+    /// The path of something in a scan. Nothing outside the scanned folders can be reached this way.
+    pub fn path(&self, root: &Path, at: &str) -> Result<PathBuf> {
+        self.tree(root)?;
+        files::locate(root, at)
+    }
+
+    pub fn about(&self, root: &Path, at: &str) -> Result<files::About> {
+        files::about(&self.path(root, at)?, &self.own())
+    }
+
+    /// Delete it, and take it out of the scan.
+    pub fn delete(&self, d: &files::Delete) -> Result<()> {
+        ensure!(d.at.split('/').any(|n| !n.is_empty()), "the scanned folder itself cannot be deleted from here");
+        let path = self.path(&d.root, &d.at)?;
+        let done = files::delete(&path, &d.mark, d.forever, &self.own());
+        // Deleting a folder can fail halfway.
+        if path.symlink_metadata().is_err() {
+            self.put(&d.root, &d.at, None)?;
+        } else if d.forever && path.is_dir() {
+            let _ = self.measure(&d.root, &d.at);
+        }
+        done
+    }
+
+    /// Scan one folder of a scan again, and put the result into it.
+    pub fn measure(&self, root: &Path, at: &str) -> Result<()> {
+        let path = self.path(root, at)?;
+        ensure!(path.is_dir(), "{} is not a folder", path.display());
+        let progress = self.begin(path)?;
+        let result = scan::scan(&progress, false);
+        *lock(&self.running) = None;
+        self.put(root, at, Some(&result?))
+    }
+
+    fn put(&self, root: &Path, at: &str, newer: Option<&Tree>) -> Result<()> {
+        let at = at.split('/').filter(|n| !n.is_empty()).collect::<Vec<_>>().join("/");
+        let tree = self.tree(root)?;
+        if let Some(tree) = tree.changed(&at, newer) {
+            *lock(&self.tree) = Some(Arc::new(tree));
+        }
+        Ok(())
+    }
+
     // ------------------------------------------------------------ every day
 
     /// Measure the chosen folders once a day from now on.
@@ -181,10 +243,13 @@ impl Disks {
     pub fn state(&self, archive: &Archive) -> Value {
         let watched = lock(&self.watched).clone();
         let mut scans = growth::roots(&self.data);
-        if let Some(t) = lock(&self.tree).as_ref()
-            && scans.iter().all(|s| s.root != t.root)
-        {
-            scans.push(Saved::of(t).head);
+        if let Some(t) = lock(&self.tree).as_ref() {
+            match scans.iter_mut().find(|s| s.root == t.root) {
+                // Files may have been deleted from it since it was saved.
+                Some(s) if s.time == t.time => s.size = t.folders[0].size,
+                Some(_) => {}
+                None => scans.push(Saved::of(t).head),
+            }
         }
         let scans: Vec<_> = scans
             .into_iter()
@@ -440,6 +505,73 @@ mod tests {
     }
 
     const M: usize = 1 << 20;
+
+    #[test]
+    fn deleting_and_measuring_keep_the_scan_right() {
+        let (dir, data) = (folder("change"), folder("change-data"));
+        write(&dir.join("a/film.mkv"), 5 * M);
+        write(&dir.join("a/b/song.flac"), 2 * M);
+        write(&dir.join("a/b/note.txt"), 3000);
+        write(&dir.join("c/deep/model.gguf"), 3 * M);
+        let disks = Disks::new(&data, true);
+        disks.scan(&dir).unwrap();
+        // The changed tree has to say the same as a fresh scan of what is there now.
+        let same = |disks: &Disks| {
+            let fresh = Disks::new(&data, false).scan(&dir).unwrap();
+            let held = disks.tree(&dir).unwrap();
+            let folders = |t: &Tree| {
+                let mut v: Vec<_> = (0..t.folders.len() as u32)
+                    .map(|i| (t.at(i), t.folders[i as usize].size, t.folders[i as usize].files))
+                    .collect();
+                v.sort();
+                v
+            };
+            let files = |t: &Tree| {
+                let mut v: Vec<_> = t.files.iter().map(|f| (t.at(f.folder), f.name.clone(), f.size)).collect();
+                v.sort();
+                v
+            };
+            assert_eq!((folders(&held), files(&held)), (folders(&fresh), files(&fresh)));
+            let kinds = |t: &Tree| t.folders[0].kinds.iter().map(|k| (k / M as f32).round()).collect::<Vec<_>>();
+            assert_eq!(kinds(&held), kinds(&fresh));
+        };
+        let gone = |at: &str| {
+            let mark = disks.about(&dir, at).unwrap().mark;
+            disks.delete(&files::Delete { root: dir.clone(), at: at.into(), mark, forever: true })
+        };
+        gone("a/film.mkv").unwrap();
+        same(&disks);
+        assert!(gone("").is_err(), "not the scanned folder itself");
+
+        // What others change shows once that folder is measured again.
+        write(&dir.join("a/b/new/more.zip"), 4 * M);
+        std::fs::remove_file(dir.join("a/b/song.flac")).unwrap();
+        disks.measure(&dir, "a/b").unwrap();
+        same(&disks);
+        disks.measure(&dir, "c").unwrap();
+        same(&disks);
+        gone("a").unwrap();
+        same(&disks);
+        let told = disks.state(&Archive::new(&data))["scans"][0]["size"].as_u64().unwrap();
+        assert_eq!(told, disks.tree(&dir).unwrap().folders[0].size);
+
+        // Something that vanished by itself cannot be deleted, and says so.
+        std::fs::remove_dir_all(dir.join("c")).unwrap();
+        assert!(disks.about(&dir, "c").unwrap_err().to_string().contains("not there any more"));
+        assert!(disks.about(Path::new("/nowhere"), "c").is_err(), "only scanned folders");
+
+        // After a restart there is only the saved scan; it can be changed too.
+        write(&dir.join("d/e.bin"), 2 * M);
+        write(&dir.join("f/g.bin"), 2 * M);
+        disks.scan(&dir).unwrap();
+        let later = Disks::new(&data, true);
+        let mark = later.about(&dir, "d").unwrap().mark;
+        later.delete(&files::Delete { root: dir.clone(), at: "d".into(), mark, forever: true }).unwrap();
+        let v = later.look(&dir, "", None).unwrap();
+        assert_eq!(v["rows"].as_array().unwrap().iter().map(|r| &r["name"]).collect::<Vec<_>>(), ["f"]);
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(data).unwrap();
+    }
 
     #[test]
     fn a_scan_adds_up_and_the_next_one_tells_what_grew() {

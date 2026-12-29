@@ -14,6 +14,7 @@ use system_monitor::drivers::Status;
 use system_monitor::export::{self, Format};
 use system_monitor::hub::Hub;
 use system_monitor::model::format_value;
+use system_monitor::project;
 use system_monitor::server::{self, Options};
 use system_monitor::stress::{self, Load, Outcome, Runner, Simd, Test};
 
@@ -78,6 +79,35 @@ enum Command {
         #[arg(long, hide = true)]
         feed: bool,
     },
+    /// The part of the partition manager that has the rights. For the dashboard
+    #[command(hide = true)]
+    Partitions {
+        #[arg(long)]
+        feed: bool,
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// The part of the System page that has the rights. For the dashboard
+    #[command(hide = true)]
+    Control {
+        #[arg(long)]
+        work: Option<String>,
+    },
+    /// How the PC starts, and what is wrong with it. Shows more as root
+    Startup {
+        #[arg(long)]
+        json: bool,
+        /// For the dashboard
+        #[arg(long, hide = true)]
+        look: bool,
+        #[arg(long, hide = true)]
+        feed: bool,
+    },
+    /// The partitions of all drives, errors of their file systems and the counters of their life. Shows more as root
+    Drives {
+        #[arg(long)]
+        json: bool,
+    },
     /// Ask the system for newer drivers and firmware, without installing any
     Updates {
         #[arg(long)]
@@ -121,6 +151,14 @@ enum Command {
     Schedule {
         /// Name of the schedule (default: list all)
         name: Option<String>,
+    },
+    /// Measure as a project file says: log the sensors, carry out its tests, and save the reports
+    Project {
+        /// Such as cooling.yaml, exported from the dashboard
+        file: PathBuf,
+        /// Only tell what is different on this PC
+        #[arg(long)]
+        check: bool,
     },
     /// Run another program and record the sensors meanwhile
     Watch {
@@ -354,7 +392,7 @@ fn run() -> Result<ExitCode> {
                 if !watch {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(hub.config.interval_ms));
+                std::thread::sleep(Duration::from_millis(hub.interval_ms()));
             }
         }
         Command::Drivers { json, problems } => {
@@ -389,6 +427,48 @@ fn run() -> Result<ExitCode> {
         Command::Surface { drive, quick, json, feed } => {
             drop(out);
             return surface(drive, quick, json, feed);
+        }
+        Command::Partitions { feed, search } => {
+            use system_monitor::disks::parts;
+            drop(out);
+            match search {
+                Some(path) => parts::serve_search(&path)?,
+                None if feed => parts::serve()?,
+                None => anyhow::bail!("use the Disks page to change partitions"),
+            }
+        }
+        Command::Control { work } => {
+            drop(out);
+            system_monitor::control::serve(work.as_deref())?;
+        }
+        Command::Startup { json, look, feed } => {
+            use system_monitor::disks::startup;
+            drop(out);
+            if look || feed {
+                startup::serve(look)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            let facts = startup::facts()?;
+            let found = startup::findings(&facts);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "facts": facts, "findings": found }))?
+                );
+            } else {
+                for f in &found {
+                    println!("{:?}: {}\n    {}", f.level, f.title, f.text);
+                }
+                println!(
+                    "{} found{}",
+                    found.len(),
+                    if facts.complete { "" } else { ". Run it as root to look into all partitions" }
+                );
+            }
+        }
+        Command::Drives { json } => {
+            drop(out);
+            drives(json)?;
         }
         Command::Updates { json } => {
             eprintln!("Asking the system's update service…");
@@ -498,6 +578,38 @@ fn run() -> Result<ExitCode> {
                 ..Default::default()
             };
             return verdict(&mut out, &run_tests(config, vec![run], Duration::ZERO)?);
+        }
+        Command::Project { file, check } => {
+            let p = project::open(&file)?;
+            let hub = Hub::new(config);
+            hub.open_project(p.clone(), false)?;
+            hub.start();
+            hub.watch_network();
+            wait_for_polls(&hub, 2);
+            let (gpus, hardware) = (stress::gpus().len(), project::hardware());
+            // Slow sources, such as sleepy drives, need a moment for their first reading.
+            let begin = std::time::Instant::now();
+            let said = loop {
+                let said = p.differences(&hub.current().1, &hardware, Some(gpus));
+                let here: Vec<String> = hub.current().1.into_iter().map(|r| r.id).collect();
+                if p.log.sensors.iter().all(|i| here.contains(i)) || begin.elapsed() > Duration::from_secs(15) {
+                    break said;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            };
+            for d in &said {
+                eprintln!("Different here: {d}");
+            }
+            if check {
+                writeln!(out, "{}: {} differences", p.name, said.len())?;
+                return Ok(if said.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+            }
+            let runner = Runner::new(hub.clone());
+            let log = runner.measure()?;
+            follow(&runner)?;
+            hub.stop_log();
+            eprintln!("The log is {}", log.display());
+            return verdict(&mut out, &runner.latest());
         }
         Command::Schedule { name: None } => {
             let plans = Runner::new(Hub::new(config)).plans()?;
@@ -695,6 +807,33 @@ fn space(config: &Config, folder: &std::path::Path, top: usize, json: bool) -> R
     Ok(())
 }
 
+fn drives(json: bool) -> Result<()> {
+    use std::io::Write;
+    use system_monitor::disks::drive;
+    let all = drive::reports()?;
+    let mut out = std::io::stdout().lock();
+    if json {
+        writeln!(out, "{}", serde_json::to_string(&all)?)?;
+        return Ok(());
+    }
+    for (r, l) in all.iter().zip(drive::layouts()?) {
+        writeln!(out, "{} {}", r.path, r.model)?;
+        for p in &l.parts {
+            let check = p.uuid.as_ref().and_then(|id| r.file_systems.iter().find(|(i, _)| i == id));
+            let fs = p.fs.as_deref().unwrap_or("-");
+            writeln!(out, "  {:<12} {:<8} {}", p.name, fs, check.map_or("", |(_, c)| c.text.as_str()))?;
+        }
+        let (groups, worries) = drive::life(&r.smart);
+        for w in r.problem.iter().chain(&worries) {
+            writeln!(out, "  ! {w}")?;
+        }
+        for (k, v) in groups.iter().flat_map(|g| &g.rows) {
+            writeln!(out, "  {k:<40} {v}")?;
+        }
+    }
+    Ok(())
+}
+
 fn surface(drive: Option<String>, quick: bool, json: bool, feed: bool) -> Result<ExitCode> {
     use std::io::Write;
     use system_monitor::disks::surface::{self, Check, State};
@@ -852,6 +991,12 @@ fn run_tests(config: Config, runs: Vec<stress::Config>, pause: Duration) -> Resu
     let hub = started(config, true);
     let runner = Runner::new(hub);
     runner.start(runs, pause)?;
+    follow(&runner)?;
+    Ok(runner.latest())
+}
+
+/// Show how far the tests are, until they end. Ctrl+C stops them.
+fn follow(runner: &Runner) -> Result<()> {
     let interrupted = interrupt_flag()?;
     let mut last = String::new();
     while let Some(p) = runner.progress() {
@@ -872,7 +1017,7 @@ fn run_tests(config: Config, runs: Vec<stress::Config>, pause: Duration) -> Resu
         std::thread::sleep(Duration::from_millis(200));
     }
     eprintln!("\r\x1b[K");
-    Ok(runner.latest())
+    Ok(())
 }
 
 fn deliver(

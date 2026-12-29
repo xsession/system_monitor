@@ -5,7 +5,7 @@
 //! say what to do. No tool runs a command or reads a file of the user's.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
@@ -357,16 +357,23 @@ pub struct Bench {
     pub runner: Arc<Runner>,
     /// The latest driver scan.
     pub drivers: Mutex<Option<Arc<drivers::Report>>>,
-    pub hardware: OnceLock<Value>,
+    pub hardware: Mutex<Option<Value>>,
 }
 
 impl Bench {
     pub fn new(hub: Arc<Hub>, runner: Arc<Runner>) -> Self {
-        Self { hub, runner, drivers: Mutex::default(), hardware: OnceLock::new() }
+        Self { hub, runner, drivers: Mutex::default(), hardware: Mutex::default() }
     }
 
-    pub fn hardware(&self) -> Value {
-        self.hardware.get_or_init(|| json!(crate::inventory::collect())).clone()
+    /// The hardware list. It is kept, because Windows takes seconds to make it.
+    pub fn hardware(&self, again: bool) -> Value {
+        let known = lock(&self.hardware).clone();
+        if let Some(list) = known.filter(|_| !again) {
+            return list;
+        }
+        let list = json!(crate::inventory::collect());
+        *lock(&self.hardware) = Some(list.clone());
+        list
     }
 
     pub fn scan(&self, again: bool) -> Arc<drivers::Report> {
@@ -414,7 +421,7 @@ impl Bench {
             "sensors" => self.sensors(args),
             "history" => self.history(args),
             "programs" => self.programs(whole(args, "minutes_ago")?.unwrap_or(0)),
-            "hardware" => Ok(self.hardware()),
+            "hardware" => Ok(self.hardware(false)),
             "drivers" => Ok(self.driver_report(text(args, "search"), args.get("scan_again") == Some(&json!(true)))),
             "health" => Ok(self.health()),
             "disk_space" => self.disk_space(text(args, "folder"), args.get("scan_again") == Some(&json!(true))),

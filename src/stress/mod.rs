@@ -74,7 +74,7 @@ pub enum Simd {
     Avx512,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub test: Test,
@@ -723,6 +723,31 @@ impl Runner {
 
     fn folder(&self) -> PathBuf {
         self.hub.config.data_dir.join("reports")
+    }
+
+    /// Carry out the open project: fresh statistics, a log, all runs, and the log ends with them.
+    pub fn measure(self: &Arc<Self>) -> Result<PathBuf> {
+        let p = self.hub.project().context("no project is open")?;
+        ensure!(!p.tests.runs.is_empty(), "the project has no runs. A Monitor run records without any load");
+        ensure!(self.progress().is_none(), "a test is already running");
+        self.hub.reset_stats();
+        let path = self.hub.start_log(None)?;
+        if let Err(e) = self.start(p.tests.runs, Duration::from_secs(p.tests.pause)) {
+            self.hub.stop_log();
+            return Err(e);
+        }
+        let runner = self.clone();
+        let own = path.clone();
+        std::thread::spawn(move || {
+            while runner.progress().is_some() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // Somebody may have started another log meanwhile.
+            if runner.hub.snapshot().logging.is_some_and(|l| l.path == own) {
+                runner.hub.stop_log();
+            }
+        });
+        Ok(path)
     }
 
     /// Run the given configurations one after another on a background thread.

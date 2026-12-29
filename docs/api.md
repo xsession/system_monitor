@@ -19,12 +19,24 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `GET /api/disks/folder?root=/home&at=me/video` | One folder of the last scan, and what grew in it. `since` picks the scan to compare with, by its time |
 | `GET /api/disks/trend?root=/home&at=me` | Its size in all kept scans |
 | `POST /api/disks/daily` | Scan every day: `{"root": "/home", "on": true}` |
+| `GET /api/disks/file?root=/home&at=me/old.iso` | What a file or folder of a scan is now, and its `mark` |
+| `DELETE /api/disks/file` | Delete it: `{"root": "/home", "at": "me/old.iso", "mark": "...", "forever": false}`. Without `forever`, it goes to the trash |
+| `POST /api/disks/file/open` | Open it on this PC, or with `"reveal": true` show it in the file manager |
+| `POST /api/disks/measure` | Scan one folder of a scan again: `{"root": "/home", "at": "me/video"}` |
 | `GET /api/disks/drives` | Physical drives with their partitions and last check |
 | `POST /api/disks/surface`, `DELETE /api/disks/surface` | Search for bad sectors: `{"drive": "/dev/sda", "quick": true}`; stop |
+| `GET /api/disks/filesystems`, `POST /api/disks/filesystems` | Partitions of all drives with the errors on record; read them all with the administrator's password |
+| `GET /api/startup` | How the PC starts: systems, entries of the firmware, and what is wrong |
+| `POST /api/startup/preview`, `POST /api/startup` | What repairs would do, and carrying them out: `{"fixes": [{"do": "next", "id": "0001"}]}`. Without repairs it only looks into all partitions. Only from the PC itself |
+| `GET /api/partitions/files?path=`, `POST /api/partitions/inspect` | Images of drives in a folder, and what one of them is |
+| `GET /api/partitions` | Drives, file systems that can be made, and the change that runs. `GET /api/partitions/now` has only the latter |
+| `POST /api/partitions/preview` | What changes would do: `{"path": "/dev/sdb", "ops": [{"do": "delete", "part": 2}]}` |
+| `POST /api/partitions/apply`, `DELETE /api/partitions/apply` | Carry them out: add the `stamp` of the preview; stop after the current step. Only from the PC itself |
 | `GET /api/network` | Networks, connections, open ports and findings of the live checks |
 | `POST /api/network/expected` | Accept a finding: `{"key": "...", "expected": true}` |
 | `POST /api/export` | The same as a file: add `"format"`. An empty `ids` means all sensors |
-| `GET /api/info` | Hardware description |
+| `GET /api/info`, `POST /api/info` | Hardware description; read it again |
+| `GET /api/info/device?section=Drives&name=sda` | All that is known of one device |
 | `GET /api/drivers` | Latest driver scan |
 | `POST /api/drivers/scan` | Scan again |
 | `GET /api/alerts`, `PUT /api/alerts` | Read events and rules; replace the rules |
@@ -36,6 +48,12 @@ Requests other than GET need the header `X-System-Monitor: 1`, which keeps other
 | `GET /api/tuning`, `PUT /api/tuning` | Sensor names, corrections, hidden and calculated sensors |
 | `GET /api/report` | The whole PC as a web page |
 | `GET /api/tests` | GPUs, drives, cores and instruction sets available for tests |
+| `GET /api/project`, `POST /api/project`, `DELETE /api/project` | The open project; open one: `{"text": "<the file>"}`; close it |
+| `POST /api/project/check` | What is in a project file, and what is different here |
+| `POST /api/project/export` | A project file from the settings of now |
+| `POST /api/project/measure` | Log and carry out the runs of the open project |
+| `GET /api/system`, `/log`, `/services`, `/service`, `/tree`, `/file` | The System page. Only from the PC itself |
+| `POST /api/system/plan`, `/change`, `/undo` | What a change would do, carrying it out, and taking it back. Only from the PC itself |
 | `GET /api/schedules`, `PUT /api/schedules` | Saved schedules |
 | `POST /api/tests/start` | Start runs: `{"runs": [{"test": "cpu", "seconds": 60}], "pause": 10}` |
 | `POST /api/tests/stop` | Stop |

@@ -150,7 +150,7 @@ const title = (s) => `${s.device} · ${s.name}`;
 
 // ---------------------------------------------------------------- pages
 
-const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", memory: "Memory", benchmarks: "Tests", drivers: "Drivers", network: "Network", disks: "Disks", health: "Health", alerts: "Alerts", hardware: "Hardware" };
+const PAGES = { overview: "Overview", sensors: "Sensors", graphs: "Graphs", memory: "Memory", benchmarks: "Tests", drivers: "Drivers", network: "Network", disks: "Disks", system: "System", health: "Health", alerts: "Alerts", hardware: "Hardware" };
 const ICONS = {
   overview: "M2 2h6v6H2zM10 2h6v3h-6zM10 7h6v9h-6zM2 10h6v6H2z",
   sensors: "M7 10.5V3.5a2 2 0 0 1 4 0v7a3.5 3.5 0 1 1-4 0zM9 6v7",
@@ -160,6 +160,7 @@ const ICONS = {
   drivers: "M5 5h8v8H5zM7 5V2M11 5V2M7 16v-3M11 16v-3M5 7H2M5 11H2M16 7h-3M16 11h-3",
   network: "M9 2v4M6.5 6h5v4h-5zM9 10v2M3.5 12h11M3.5 12v2M14.5 12v2M2 14h3v2H2zM13 14h3v2h-3z",
   disks: "M2 4.5a7 2.5 0 0 1 14 0a7 2.5 0 0 1-14 0M2 4.5v9a7 2.5 0 0 0 14 0v-9M2 9a7 2.5 0 0 0 14 0",
+  system: "M2 3h14v12H2zM4.5 6.5l2.5 2.5-2.5 2.5M9 12h4",
   health: "M2 9h3.5l2-5 3 10 2-5H16",
   alerts: "M4 13V8a5 5 0 0 1 10 0v5l1.5 1.5h-13zM7.5 16.5h3",
   hardware: "M2 3h14v9H2zM6 15.5h6M9 12v3.5",
@@ -180,7 +181,7 @@ function showPage(name) {
   }
   $("page-name").textContent = PAGES[name];
   tooltip.hide();
-  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), disks: () => loadDisks(), memory: () => loadMemory(), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: loadHardware, sensors: loadTuning })[name]?.()?.catch(fail);
+  ({ benchmarks: loadBenchmarks, drivers: () => loadDrivers(false), disks: () => loadDisks(), system: () => loadSystem(), memory: () => loadMemory(), health: () => loadHealth(false), network: loadNetwork, alerts: loadAlerts, hardware: () => loadHardware(), sensors: loadTuning })[name]?.()?.catch(fail);
   render();
 }
 
@@ -191,6 +192,7 @@ function render() {
   if (page === "overview") renderOverview();
   if (page === "sensors") renderSensors();
   if (page === "graphs") renderGraphs().catch(() => {});
+  if (page === "hardware") renderDeviceSensors();
   if (page === "benchmarks") { renderRunning(); renderQuick(); }
   renderFloating();
 }
@@ -598,7 +600,7 @@ async function renderSensorGraphs() {
     const limits = new Set(c.sensors.map((s) => s.limit));
     const limit = limits.size === 1 && c.sensors[0].limit !== null ? { name: "Limit", value: c.sensors[0].limit } : null;
     g.chart = lineChart(g.host, {
-      times: data.times, series: g.series, limit, label: `${g.title} over time`, time: (t) => moment(t, seconds), onpick: (t) => showThen(t).catch(fail), format: (v) => format(c.kind, v), height: sizes["--chart"] ? Math.max(70, sizes["--chart"] - g.root.offsetHeight + g.host.offsetHeight) : Math.min(height, 420),
+      times: data.times, series: g.series, limit, label: `${g.title} over time`, time: (t) => moment(t, seconds), onpick: (t) => showThen(t).catch(fail), format: (v) => format(c.kind, v), height: drawnHeight(g.host, "--chart", Math.min(height, 420)),
       zero: ["load", "level", "throughput", "fan", "power", "count"].includes(c.kind), binary: ["data", "throughput"].includes(c.kind),
     });
     g.legend.replaceChildren(...(g.series.length > 1 ? g.series.map((s) => el("span", {}, el("i", { class: "key", style: `background:${s.color}` }), s.name)) : []));
@@ -927,7 +929,7 @@ function renderDrivers() {
   const list = devices.filter((d) => !only || bad(d));
   $("driver-table").replaceChildren(
     el("thead", {}, el("tr", {}, ...["Status", "Device", "Driver", "Version", "What to do"].map((h) => el("th", {}, h)))),
-    el("tbody", {}, ...list.map((d) => el("tr", { class: "data" },
+    el("tbody", {}, ...list.map((d) => el("tr", { class: "data", "data-device": d.id },
       el("td", {}, badge(DRIVER[d.status])),
       el("td", {}, d.name, el("small", {}, `${d.class} · ${d.id}`)),
       el("td", {}, d.driver ?? "–", el("small", {}, d.provider ?? "")),
@@ -1063,8 +1065,8 @@ function renderGuard() {
 async function drawTraffic(names) {
   const total = (what) => names.reduce((sum, n) => sum + (sensor(`net/${n}/${what}`)?.value ?? 0), 0);
   $("net-now").textContent = names.length ? `↓ ${format("throughput", total("down"))}   ↑ ${format("throughput", total("up"))}` : "";
-  if (netChart?.isBusy() || (Date.now() - netChartAt < 1900 && $("net-chart").dataset.names === names.join())) return;
-  [netChartAt, $("net-chart").dataset.names] = [Date.now(), names.join()];
+  if (netChart?.isBusy() || (Date.now() - netChartAt < 1900 && $("net-chart").dataset.names === `${names} ${sizes["--traffic"]} ${$("net-chart").clientWidth}`)) return;
+  [netChartAt, $("net-chart").dataset.names] = [Date.now(), `${names} ${sizes["--traffic"]} ${$("net-chart").clientWidth}`];
   const ids = names.flatMap((n) => [`net/${n}/down`, `net/${n}/up`]).filter(sensor);
   $("net-chart").hidden = !ids.length;
   if (!ids.length) return;
@@ -1074,7 +1076,7 @@ async function drawTraffic(names) {
     return v.length ? v.reduce((a, b) => a + b, 0) : null;
   });
   netChart = lineChart($("net-chart"), { times: data.times, series: [{ name: "Download", color: css("--s1"), values: sum("down") }, { name: "Upload", color: css("--s2"), values: sum("up") }],
-    limit: null, label: "Traffic over the last five minutes", time: (t) => moment(t, 300), format: (v) => format("throughput", v), height: 150, zero: true, binary: true });
+    limit: null, label: "Traffic over the last five minutes", time: (t) => moment(t, 300), format: (v) => format("throughput", v), height: drawnHeight($("net-chart"), "--traffic", 150), zero: true, binary: true });
 }
 
 // ---------------------------------------------------------------- alerts
@@ -1113,21 +1115,6 @@ async function saveRules(next) {
   try { await api("api/alerts", "PUT", next); } finally { await loadAlerts(); }
 }
 const form2 = $("rule-form");
-
-// ---------------------------------------------------------------- hardware
-
-async function loadHardware() {
-  if ($("hardware-list").children.length) return;
-  $("hardware-list").replaceChildren(el("p", { class: "muted" }, "Reading…"));
-  try {
-    const sections = await api("api/info");
-    $("hardware-list").replaceChildren(...sections.map((s) => el("div", { class: "panel" }, el("h2", {}, s.title),
-      el("dl", {}, ...s.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])))));
-  } catch (e) {
-    $("hardware-list").replaceChildren();
-    throw e;
-  }
-}
 
 // ---------------------------------------------------------------- floating window
 

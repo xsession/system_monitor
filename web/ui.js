@@ -4,9 +4,11 @@
 
 // ---------------------------------------------------------------- sizes
 
-/** Sizes the user dragged, by the name of their CSS variable. */
+/** Sizes the user dragged, by the name of their CSS variable. Columns side by side are a list of shares. */
 const sizes = store.get("sizes", {});
 const cssSize = (name, px) => {
+  for (const p of document.querySelectorAll(`[data-height="${name}"]`)) p.classList.toggle("fixed", px !== undefined);
+  if (Array.isArray(px)) return document.documentElement.style.setProperty(name, px.map((f) => `minmax(0, ${f}fr)`).join(" "));
   if (px === undefined) document.documentElement.style.removeProperty(name);
   else document.documentElement.style.setProperty(name, `${px}px`);
   // The upper and lower bar grow with everything in them.
@@ -20,7 +22,7 @@ for (const [name, px] of Object.entries(sizes)) cssSize(name, px);
  * A bar to drag. `edge` is the side of the resized part it sits on. Arrow keys
  * work too, and a double click brings back the usual size.
  */
-function splitter({ name, edge, least, most, what }) {
+function splitter({ name, edge, least, most, what, redraw }) {
   const across = edge === "left" || edge === "right", sign = edge === "right" || edge === "bottom" ? 1 : -1;
   const bar = el("div", { class: `splitter ${edge}`, role: "separator", tabindex: "0", "aria-orientation": across ? "vertical" : "horizontal", "aria-label": `Resize ${what}`, title: `Drag to resize ${what}. Double-click for the usual size.` });
   const now = () => { const box = bar.parentElement === document.body || bar.dataset.of ? document.querySelector(bar.dataset.of) : bar.parentElement; const r = box.getBoundingClientRect(); return across ? r.width : r.height; };
@@ -28,6 +30,7 @@ function splitter({ name, edge, least, most, what }) {
     const room = across ? innerWidth : innerHeight;
     sizes[name] = Math.round(Math.max(least, Math.min(most ?? room * 0.7, px)));
     cssSize(name, sizes[name]);
+    redraw?.();
   };
   const done = () => { store.set("sizes", sizes); dispatchEvent(new Event("resize")); };
   bar.addEventListener("pointerdown", (e) => {
@@ -69,15 +72,81 @@ splitBeside("#rail", { name: "--rail", edge: "right", least: 40, most: 220, what
 splitBeside("#status", { name: "--foot", edge: "top", least: 18, most: 44, what: "the status bar" });
 splitBeside("#chat", { name: "--chat", edge: "left", least: 260, what: "the assistant" });
 splitBeside("#inspector", { name: "--inspector", edge: "left", least: 200, what: "the details" });
+splitBeside("#sy-left", { name: "--channels", edge: "right", least: 150, what: "the folders" });
+splitBeside("#sy-service", { name: "--inspector", edge: "left", least: 200, what: "the details" });
+splitBeside("#device-bar", { name: "--inspector", edge: "left", least: 200, what: "the details" });
 splitBeside("#channels", { name: "--channels", edge: "right", least: 150, what: "the channels" });
 splitBeside("#test-form", { name: "--test-form", edge: "right", least: 240, what: "the settings of the run" });
 
-/** Give a panel a lower edge to drag. Panels with one name share their height. */
-const stretch = (panel, name, what, least = 120) => panel.append(splitter({ name, edge: "bottom", least, most: 1600, what }));
-for (const p of document.querySelectorAll(".grid3 > .panel")) stretch(p, "--row", "the panels", 160);
+/** Give a panel a lower edge to drag. Panels with one name share their height. `redraw` is for what follows a drawing in it. */
+const stretch = (panel, name, what, least = 120, redraw) => panel.append(splitter({ name, edge: "bottom", least, most: 1600, what, redraw }));
+/** The same for a panel whose content scrolls when it gets less room. */
+function stretchList(panel, name, what, least = 70) {
+  panel.dataset.height = name;
+  panel.style.height = `var(${name}, auto)`;
+  panel.classList.toggle("fixed", sizes[name] !== undefined);
+  stretch(panel, name, what, least);
+}
+/** How high a drawing has to be to fill its panel: the rest of the panel keeps its height. */
+const drawnHeight = (host, name, usual) => {
+  const panel = host.closest(".panel");
+  return sizes[name] ? Math.max(60, sizes[name] - panel.offsetHeight + host.offsetHeight) : usual;
+};
+
+/** Bars between the columns of a grid. What one column gains, its neighbour loses. */
+function splitColumns(grid, name, count, what, least = 160) {
+  for (const old of grid.querySelectorAll(":scope > .splitter.between")) old.remove();
+  if (sizes[name]?.length !== count) { delete sizes[name]; cssSize(name, undefined); }
+  grid.classList.add("columns");
+  for (let i = 0; i < count - 1; i++) {
+    const bar = el("div", { class: "splitter right between", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": `Resize ${what}`, title: `Drag to resize ${what}. Double-click for the usual size.`, style: `grid-column:${i + 1} / ${i + 2}` });
+    const now = () => getComputedStyle(grid).gridTemplateColumns.split(" ").map(parseFloat).slice(0, count);
+    const move = (before, by) => {
+      const wide = [...before], room = Math.min(least, before[i], before[i + 1]);
+      const step = Math.max(room - before[i], Math.min(before[i + 1] - room, by));
+      wide[i] += step;
+      wide[i + 1] -= step;
+      sizes[name] = wide.map((w) => Math.round(w));
+      cssSize(name, sizes[name]);
+    };
+    const done = () => { store.set("sizes", sizes); dispatchEvent(new Event("resize")); };
+    bar.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      bar.setPointerCapture(e.pointerId);
+      bar.classList.add("dragging");
+      const before = now(), from = e.clientX;
+      const drag = (m) => { if (m.clientX !== from || sizes[name]) move(before, m.clientX - from); };
+      bar.addEventListener("pointermove", drag);
+      bar.addEventListener("lostpointercapture", () => { bar.removeEventListener("pointermove", drag); bar.classList.remove("dragging"); done(); }, { once: true });
+    });
+    bar.addEventListener("dblclick", () => { delete sizes[name]; cssSize(name, undefined); done(); });
+    bar.addEventListener("keydown", (e) => {
+      const step = { ArrowLeft: -10, ArrowRight: 10 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      move(now(), step);
+      done();
+    });
+    grid.append(bar);
+  }
+}
+
+stretchList($("tiles-box"), "--tiles", "the tiles", 60);
+document.querySelectorAll(".grid3 > .panel").forEach((p, i) => stretch(p, i < 3 ? "--row-1" : "--row-2", "the panels", 90));
+splitColumns(document.querySelector(".grid3"), "--overview-columns", 3, "the panels");
 stretch($("stats-panel"), "--stats", "the table", 60);
 stretch($("then"), "--then", "the table", 60);
-for (const p of document.querySelectorAll("#drivers .split-drivers > .panel, #network .split-drivers > .panel")) stretch(p, "--split-row", "the panels", 200);
+for (const id of ["drivers", "network", "health"]) {
+  splitColumns(document.querySelector(`#${id} .split-drivers`), `--${id}-columns`, 2, "the panels");
+  for (const p of document.querySelectorAll(`#${id} .split-drivers > .panel`)) stretchList(p, `--${id}-row`, "the panels", 120);
+}
+splitColumns(document.querySelector(".split-disks"), "--disks-columns", 2, "the panels");
+// Panels one above the other: each has a height of its own.
+for (const id of ["cores-panel", "usage-panel", "models-panel", "folder-panel", "growth-panel", "fs-panel", "surface-panel", "quick-panel", "running-panel", "frames-panel"]) stretchList($(id), `--${id}`, "the panel");
+document.querySelectorAll("#memory > .panel:has(#holders), #benchmarks > .column > .panel:not([id]), #network .column > .panel:not(:first-child), #disks > .panel:first-child, #alerts > .panel").forEach((p, i) => stretchList(p, `--${p.closest(".page").id}-${i}`, "the panel"));
+stretch(document.querySelector("#network .column > .panel"), "--traffic", "the chart", 110);
+stretch($("map-panel"), "--map", "the map", 140, () => drawMap());
 
 // ---------------------------------------------------------------- menus
 
@@ -278,20 +347,36 @@ menuFor("#reports tr[data-run]", (e) => {
 menuFor("#volumes tr[data-root]", (e) => {
   const root = e.dataset.root;
   return { heading: root, items: [{ text: "Open", disabled: !isScan(root), run: () => openFolder(root, "") },
-    { text: isScan(root) ? "Scan again" : "Scan", disabled: Boolean(disks.running), run: () => startScan(root) }, copyItem("Copy path", root)] };
+    { text: isScan(root) ? "Scan again" : "Scan", disabled: Boolean(disks.running), run: () => startScan(root) },
+    { text: "Show in the file manager", disabled: !disks.may.open || !isScan(root), why: isScan(root) ? undefined : "Scan it first", run: () => openFile(root, "", false) },
+    null, copyItem("Copy path", root)] };
 });
 const fullPath = (at) => (at ? `${look.root.replace(/\/$/, "")}/${at}` : look.root);
 menuFor("#folder tr[data-at], #areas tr[data-at], #biggest tr[data-at], #map g[data-path]", (e) => {
   const at = e.dataset.at ?? e.dataset.path, folder = e.dataset.folder !== undefined || e.classList.contains("folder");
-  return { heading: at || look.root, items: [folder ? { text: "Open", run: () => openFolder(look.root, at, spot.since) } : null, copyItem("Copy path", fullPath(at))] };
+  if (!at) return { heading: look.root, items: [{ text: "Open", run: () => openFolder(look.root, "", spot.since) }, copyItem("Copy path", look.root)] };
+  return { heading: at, items: fileItems(at, folder) };
 });
-menuFor("#rail button", (e) => ({ heading: PAGES[e.dataset.page], items: [{ text: "Open", run: () => showPage(e.dataset.page) },
-  { text: "Names beside the symbols", checked: document.body.classList.contains("wide-rail"), run: () => {
-    if (document.body.classList.contains("wide-rail")) delete sizes["--rail"]; else sizes["--rail"] = 140;
-    cssSize("--rail", sizes["--rail"]);
-    store.set("sizes", sizes);
-    dispatchEvent(new Event("resize"));
-  } }] }));
+/** The names of the pages beside their symbols, or only the symbols. */
+function toggleRail() {
+  if (document.body.classList.contains("wide-rail")) delete sizes["--rail"]; else sizes["--rail"] = 140;
+  cssSize("--rail", sizes["--rail"]);
+  store.set("sizes", sizes);
+  dispatchEvent(new Event("resize"));
+}
+const railButton = el("button", { type: "button", id: "rail-names", onclick: toggleRail }, svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" }, svg("path", { d: "M2.5 3h13v12h-13zM6.5 3v12M9.5 6.5 12 9l-2.5 2.5" })), el("span", {}, "Collapse"));
+$("rail").prepend(railButton);
+/** It says what a click does; the bar gets its names by dragging too. */
+function nameRailButton() {
+  const wide = document.body.classList.contains("wide-rail");
+  railButton.title = wide ? "Show only the symbols" : "Show the names of the pages";
+  railButton.setAttribute("aria-label", railButton.title);
+  railButton.setAttribute("aria-expanded", String(wide));
+}
+nameRailButton();
+addEventListener("resize", nameRailButton);
+menuFor("#rail button[data-page]", (e) => ({ heading: PAGES[e.dataset.page], items: [{ text: "Open", run: () => showPage(e.dataset.page) },
+  { text: "Names beside the symbols", checked: document.body.classList.contains("wide-rail"), run: toggleRail }] }));
 menuFor("#toolbar, #rail, #status, .splitter", () => ({ items: [{ text: "Usual sizes for all bars", disabled: !Object.keys(sizes).length, run: () => {
   for (const name of Object.keys(sizes)) { delete sizes[name]; cssSize(name, undefined); }
   store.set("sizes", sizes);

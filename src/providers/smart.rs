@@ -22,12 +22,14 @@ pub fn poll(out: &mut Poll) -> bool {
         // "-n standby" leaves sleeping disks asleep.
         let Ok(text) = run("smartctl", &["-j", "-a", "-n", "standby", "-d", kind, name], TIMEOUT) else { continue };
         let Ok(report) = serde_json::from_str::<Value>(&text) else { continue };
-        denied |= permission_denied(&report);
-        out.readings.extend(parse(&report, name));
+        // The disk service of the desktop may tell it without rights.
+        let other = permission_denied(&report).then(|| crate::disks::drive::udisks(name));
+        denied |= matches!(other, Some(None));
+        out.readings.extend(parse(&other.flatten().unwrap_or(report), name));
     }
     if denied {
         out.notes
-            .push("Drive health (SMART) needs administrator rights. Start System Monitor as root to see it.".into());
+            .push("Not every drive tells its health (SMART) without administrator rights. Click it on the Hardware page to read it with your password.".into());
     }
     true
 }

@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::diary::{self, Entry};
+use crate::disks::drive::{FsState, Layout, Partition};
 use crate::disks::surface::Check;
 use crate::drivers::{Finding, Fix, Status};
 use crate::hub::{Hub, SensorView};
@@ -45,6 +46,7 @@ pub fn check(hub: &Hub) -> Health {
             .push(format!("No drive tells its condition. That needs smartmontools, and System Monitor started {how}."));
     }
     drives.extend(hub.disks.surface.past().iter().filter_map(unreadable));
+    drives.extend(hub.disks.book.file_systems().unwrap_or_default().iter().flat_map(file_systems));
     let slowdowns = slowdowns(hub, &sensors, &mut notes);
     let shaky = |i: &Incident| {
         i.kind == incidents::Kind::Restart || (i.kind == incidents::Kind::Hardware && i.status <= Status::Warning)
@@ -165,6 +167,43 @@ fn unreadable(check: &Check) -> Option<Finding> {
         detail: format!("The search for bad sectors on {} could not read {bytes} of it.", when.format("%Y-%m-%d")),
         fixes: vec![Fix::text("Back up this drive now, then replace it.")],
     })
+}
+
+/// File systems of a drive that have errors on record, or were not closed properly.
+fn file_systems(l: &Layout) -> Vec<Finding> {
+    let one = |p: &Partition| {
+        let status = match p.check.state {
+            FsState::Errors => Status::Failed,
+            FsState::Dirty => Status::Warning,
+            _ => return None,
+        };
+        let kind = p.fs.clone().unwrap_or_default();
+        let place = p.mounts.first().cloned().or_else(|| p.label.clone());
+        let place = place.map_or(String::new(), |m| format!(", {m}"));
+        let last = p.check.last.and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64));
+        let last = last.map_or(String::new(), |t| {
+            format!(" The last one was on {}.", t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M"))
+        });
+        let node = format!("/dev/{}", p.name);
+        let fix = match kind.to_lowercase().as_str() {
+            "ntfs" => Fix::text("Back up what matters, then run chkdsk /f on it in Windows."),
+            _ if p.mounts.iter().any(|m| m == "/") => {
+                Fix::command("Have it checked at the next start of the PC.", "sudo tune2fs -c 1 ".to_string() + &node)
+            }
+            k if k.starts_with("ext") => Fix::command(
+                "Back up what matters. Unmount it, then check and repair it.",
+                format!("sudo e2fsck -f {node}"),
+            ),
+            k if k.starts_with("fat") || k == "vfat" => Fix::command(
+                "Back up what matters. Unmount it, then check and repair it.",
+                format!("sudo fsck.vfat -a {node}"),
+            ),
+            _ => Fix::text("Back up what matters, then unmount and check it."),
+        };
+        let title = format!("File system {kind} on {} ({node}{place})", l.model);
+        Some(Finding { title, status, detail: format!("{}{last}", p.check.text), fixes: vec![fix] })
+    };
+    l.parts.iter().filter_map(one).collect()
 }
 
 fn span(days: f64) -> String {

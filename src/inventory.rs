@@ -60,7 +60,31 @@ pub fn collect() -> Vec<Section> {
         out.extend(section("Motherboard", rows));
     }
     platform(&mut out);
+    #[cfg(target_os = "linux")]
+    out.extend(batteries());
     out
+}
+
+#[cfg(target_os = "linux")]
+fn batteries() -> Option<Section> {
+    use crate::util::{read, read_num};
+    let one = |dir: std::path::PathBuf| {
+        // A mouse or a phone has a battery too, but is none of the PC.
+        if read(dir.join("type"))? != "Battery" || read(dir.join("scope")).is_some_and(|s| s == "Device") {
+            return None;
+        }
+        let name = dir.file_name()?.to_string_lossy().into_owned();
+        let model = [read(dir.join("manufacturer")), read(dir.join("model_name"))].into_iter().flatten();
+        let holds = read_num(dir.join("energy_full")).map(|v| format!("{:.1} Wh", v / 1e6));
+        let holds = holds.or_else(|| read_num(dir.join("charge_full")).map(|v| format!("{:.1} Ah", v / 1e6)));
+        let about = [Some(model.collect::<Vec<_>>().join(" ")), holds, read(dir.join("technology"))];
+        let about: Vec<_> = about.into_iter().flatten().filter(|t| !t.is_empty()).collect();
+        Some((name, about.join(", ")))
+    };
+    let mut rows: Vec<_> =
+        std::fs::read_dir("/sys/class/power_supply").ok()?.flatten().filter_map(|e| one(e.path())).collect();
+    rows.sort();
+    (!rows.is_empty()).then(|| Section { title: "Batteries".into(), rows })
 }
 
 /// Sensors and benchmarks mean little inside a virtual machine.

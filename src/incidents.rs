@@ -173,7 +173,7 @@ mod linux {
             "--output-fields=MESSAGE",
             "-n",
             "400",
-            "--grep=Xid|Out of memory: Killed|I/O error, dev|Hardware Error|GPU HANG|ring .* timeout|soft lockup|Oops|nvme.*timeout",
+            "--grep=Xid|Out of memory: Killed|I/O error, dev|Hardware Error|GPU HANG|ring .* timeout|soft lockup|Oops|nvme.*timeout|(EXT4|XFS|FAT|exFAT|F2FS)-?f?s? .*(error|[Cc]orrupt)|BTRFS (error|critical)",
         ];
         match run("journalctl", &query, LIMIT) {
             Ok(text) => out.extend(text.lines().filter_map(kernel_line)),
@@ -266,6 +266,10 @@ mod linux {
         } else if has("I/O error, dev") {
             let drive = after("dev ").split([',', ' ']).next().unwrap_or("").to_string();
             (Kind::Hardware, Status::Failed, format!("Read or write error on drive {drive}"))
+        } else if ["EXT4-fs", "XFS (", "FAT-fs", "exFAT-fs", "F2FS-fs", "BTRFS"].iter().any(|f| has(f)) {
+            let place =
+                after("(").trim_start_matches("device ").split([')', ':', ' ']).next().unwrap_or("").to_string();
+            (Kind::Hardware, Status::Failed, format!("File system error on {place}"))
         } else if has("Hardware Error") {
             (Kind::Hardware, Status::Failed, "The hardware reported an error".into())
         } else if has("GPU HANG") || (has("ring") && has("timeout")) {

@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 
 use crate::alerts::{self, Engine, Event, Rule};
 use crate::archive::{self, Archive, Programs, Recorder, Span};
@@ -19,6 +19,7 @@ use crate::memory::{self, Card, Course, Held, Model};
 use crate::model::{Category, Kind, Reading};
 use crate::network::Watcher;
 use crate::notify::Notifier;
+use crate::project::Project;
 use crate::providers::programs::{Group, group};
 use crate::providers::{self, Poll, ProcessInfo, Provider};
 use crate::tuning::Tuning;
@@ -158,9 +159,20 @@ impl State {
     }
 }
 
+const OPEN: &str = "project.yaml";
+const BEFORE: &str = "before-project.json";
+
+/// The settings that a project replaces.
+#[derive(Serialize, Deserialize)]
+struct Before {
+    alerts: Vec<Rule>,
+    sensors: Tuning,
+}
+
 pub struct Hub {
     pub config: Config,
     pub disks: Arc<Disks>,
+    pub control: crate::control::Controller,
     state: Mutex<State>,
     alerts: Mutex<Engine>,
     tuning: Mutex<Tuning>,
@@ -174,6 +186,9 @@ pub struct Hub {
     sleep: Mutex<SleepWatch>,
     watcher: Mutex<Option<Arc<Watcher>>>,
     stop: AtomicBool,
+    /// Milliseconds between two polls, by the settings or by the project.
+    pace: Arc<AtomicU64>,
+    project: Mutex<Option<Project>>,
 }
 
 /// A panic in one thread must not take the monitor down with it.
@@ -198,8 +213,16 @@ impl Hub {
             }),
             Err(_) => Tuning::default(),
         };
+        // A project stays open until it is closed.
+        let project = std::fs::read_to_string(config.data_dir.join(OPEN))
+            .ok()
+            .and_then(|t| Project::read(&t).map_err(|e| eprintln!("Ignoring the open project: {e:#}")).ok());
+        let pace = Arc::new(AtomicU64::new(project.as_ref().map_or(config.interval_ms, |p| p.interval_ms)));
         Arc::new(Self {
+            pace,
+            project: Mutex::new(project),
             disks: Arc::new(Disks::new(&config.data_dir, config.history_days > 0)),
+            control: crate::control::Controller::new(&config.data_dir),
             recorder: Mutex::default(),
             archive: Archive::new(&config.data_dir),
             archive_error: Mutex::default(),
@@ -221,16 +244,81 @@ impl Hub {
         let hub = self.clone();
         let (ready, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut providers = providers::all(&hub.config);
-            let interval = Duration::from_millis(hub.config.interval_ms);
+            let mut providers = providers::all(&hub.config, &hub.pace);
             while !hub.stop.load(Ordering::Relaxed) {
                 let started = Instant::now();
                 hub.poll(&mut providers);
                 let _ = ready.send(());
-                std::thread::sleep(interval.saturating_sub(started.elapsed()).max(Duration::from_millis(50)));
+                hub.rest(started);
             }
         });
         let _ = wait.recv_timeout(Duration::from_secs(20));
+    }
+
+    /// Wait for the next poll. A new interval counts at once.
+    fn rest(&self, started: Instant) {
+        let least = started.elapsed() + Duration::from_millis(50);
+        while !self.stop.load(Ordering::Relaxed) {
+            let left = Duration::from_millis(self.interval_ms()).max(least).saturating_sub(started.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(250)));
+        }
+    }
+
+    pub fn interval_ms(&self) -> u64 {
+        self.pace.load(Ordering::Relaxed)
+    }
+
+    pub fn project(&self) -> Option<Project> {
+        lock(&self.project).clone()
+    }
+
+    /// Measure as the project says. With `keep`, also after a restart, until it is closed.
+    pub fn open_project(&self, p: Project, keep: bool) -> Result<()> {
+        p.validate()?;
+        ensure!(lock(&self.state).log.is_none(), "stop logging first, since a log cannot change on its way");
+        let dir = &self.config.data_dir;
+        if keep {
+            std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+            let before = dir.join(BEFORE);
+            // Opening another one keeps what was before the first.
+            if !before.exists() {
+                let old = Before { alerts: self.alert_rules().0, sensors: self.tuning() };
+                std::fs::write(&before, serde_json::to_vec(&old)?).context("could not keep the old settings")?;
+            }
+            std::fs::write(dir.join(OPEN), p.write()?).context("could not save the project")?;
+            self.set_alert_rules(p.alerts.clone())?;
+            self.set_tuning(p.sensors.clone())?;
+        } else {
+            lock(&self.alerts).set_rules(p.alerts.clone());
+            *lock(&self.tuning) = p.sensors.clone();
+        }
+        self.pace.store(p.interval_ms, Ordering::Relaxed);
+        *lock(&self.project) = Some(p);
+        Ok(())
+    }
+
+    /// Back to the settings from before.
+    pub fn close_project(&self) -> Result<()> {
+        ensure!(lock(&self.state).log.is_none(), "stop logging first");
+        let dir = &self.config.data_dir;
+        let before = dir.join(BEFORE);
+        if before.exists() {
+            let old: Before =
+                serde_json::from_slice(&std::fs::read(&before)?).context("the old settings cannot be read")?;
+            self.set_alert_rules(old.alerts)?;
+            self.set_tuning(old.sensors)?;
+        }
+        for f in [dir.join(OPEN), before] {
+            if f.exists() {
+                std::fs::remove_file(f)?;
+            }
+        }
+        self.pace.store(self.config.interval_ms, Ordering::Relaxed);
+        *lock(&self.project) = None;
+        Ok(())
     }
 
     pub fn stop(&self) {
@@ -516,7 +604,7 @@ impl Hub {
         let mut error = lock(&self.archive_error);
         match result {
             Err(e) => *error = Some(format!("The history could not be saved: {e:#}")),
-            Ok(()) if now % 60_000 < self.config.interval_ms => *error = None,
+            Ok(()) if now % 60_000 < self.interval_ms() => *error = None,
             Ok(()) => {}
         }
     }
@@ -573,7 +661,7 @@ impl Hub {
         Snapshot {
             time: state.time,
             ticks: state.ticks,
-            interval_ms: self.config.interval_ms,
+            interval_ms: self.interval_ms(),
             sensors,
             processes: state.processes.clone(),
             groups: state.groups.clone(),
@@ -664,6 +752,7 @@ impl Hub {
 
     pub fn start_log(&self, path: Option<&Path>) -> Result<PathBuf> {
         let (_, readings) = self.current();
+        let project = self.project();
         let mut state = lock(&self.state);
         if state.log.is_some() {
             bail!("logging is already running");
@@ -671,11 +760,20 @@ impl Hub {
         let path = match path {
             Some(p) => p.to_path_buf(),
             None => {
-                let name = format!("sensors-{}.csv", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+                let of = project.as_ref().map_or("sensors".into(), Project::file_name);
+                let name = format!("{of}-{}.csv", chrono::Local::now().format("%Y%m%d-%H%M%S"));
                 self.config.data_dir.join("logs").join(name)
             }
         };
-        state.log = Some(CsvLog::create(&path, &readings)?);
+        state.log = Some(match &project {
+            Some(p) => {
+                let log = CsvLog::with(&path, &readings, &p.log.sensors)?;
+                // Beside the numbers lies how they were measured.
+                std::fs::write(path.with_extension("yaml"), p.write()?).context("could not save the project")?;
+                log
+            }
+            None => CsvLog::create(&path, &readings)?,
+        });
         state.log_error = None;
         Ok(path)
     }

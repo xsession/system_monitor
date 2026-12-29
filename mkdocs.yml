@@ -86,9 +86,12 @@ nav:
       - Graphs and export: graphs.md
       - Memory: memory.md
       - Tests and benchmarks: benchmarks.md
+      - Projects: projects.md
+      - Hardware: hardware.md
       - Driver scan: drivers.md
       - Network and security: network.md
       - Disks: disks.md
+      - System: system.md
       - Health: health.md
       - Alerts: alerts.md
       - Assistant and MCP: assistant.md

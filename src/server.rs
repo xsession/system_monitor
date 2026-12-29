@@ -20,11 +20,13 @@ use crate::ai::llm::Change;
 use crate::ai::mcp;
 use crate::ai::tools::Bench;
 use crate::alerts::Rule;
-use crate::disks::surface;
+use crate::control;
+use crate::disks::{files, parts, startup, stick, surface};
 use crate::export::{self, Format, Table};
 use crate::hub::Hub;
 use crate::memory;
 use crate::network::View;
+use crate::project::{self, Project};
 use crate::stress::{self, Plan, Runner};
 use crate::tuning::Tuning;
 use crate::usage::Measure;
@@ -156,13 +158,43 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/api/disks/drives", get(drives))
         .route("/api/disks/folder", get(disk_folder))
         .route("/api/disks/trend", get(disk_trend))
+        .route("/api/disks/file", get(about_file).delete(delete_file))
+        .route("/api/disks/file/open", post(open_file))
+        .route("/api/disks/measure", post(measure_folder))
         .route("/api/disks/scan", post(scan_disk).delete(stop_scan))
         .route("/api/disks/daily", post(measure_daily))
+        .route("/api/partitions", get(partitions))
+        .route("/api/partitions/now", get(partitions_now))
+        .route("/api/partitions/preview", post(partitions_preview))
+        .route("/api/partitions/apply", post(partitions_apply).delete(partitions_stop))
+        .route("/api/partitions/search", post(partitions_search))
+        .route("/api/partitions/image", post(partitions_image))
+        .route("/api/system", get(system_view))
+        .route("/api/system/log", get(system_log))
+        .route("/api/system/services", get(system_services))
+        .route("/api/system/service", get(system_service))
+        .route("/api/system/tree", get(system_tree))
+        .route("/api/system/file", get(system_file))
+        .route("/api/system/plan", post(system_plan))
+        .route("/api/system/change", post(system_change))
+        .route("/api/system/undo", post(system_undo))
+        .route("/api/project", get(project_view).post(project_open).delete(project_close))
+        .route("/api/project/check", post(project_check))
+        .route("/api/project/export", post(project_export))
+        .route("/api/project/measure", post(project_measure))
+        .route("/api/startup", get(startup_view).post(startup_apply))
+        .route("/api/startup/preview", post(startup_preview))
+        .route("/api/partitions/files", get(partitions_files))
+        .route("/api/partitions/inspect", post(partitions_inspect))
+        .route("/api/partitions/mount", post(partitions_mount))
+        .route("/api/partitions/saved", get(partitions_saved))
         .route("/api/disks/surface", post(check_surface).delete(stop_surface))
         .route("/api/updates", post(updates))
         .route("/api/frames", post(frames).layer(DefaultBodyLimit::max(200 << 20)))
         .route("/api/notify/test", post(test_notifications))
-        .route("/api/info", get(info))
+        .route("/api/info", get(info).post(info_again))
+        .route("/api/info/device", get(device))
+        .route("/api/disks/filesystems", get(file_systems).post(read_drives))
         .route("/api/drivers", get(drivers))
         .route("/api/drivers/scan", post(scan_drivers))
         .route("/api/alerts", get(alerts).put(set_alerts))
@@ -199,6 +231,12 @@ fn router(hub: Arc<Hub>, runner: Arc<Runner>, options: Options) -> Router {
         .route("/memory.js", page(include_str!("../web/memory.js"), "text/javascript; charset=utf-8"))
         .route("/quick.js", page(include_str!("../web/quick.js"), "text/javascript; charset=utf-8"))
         .route("/disks.js", page(include_str!("../web/disks.js"), "text/javascript; charset=utf-8"))
+        .route("/parts.js", page(include_str!("../web/parts.js"), "text/javascript; charset=utf-8"))
+        .route("/stick.js", page(include_str!("../web/stick.js"), "text/javascript; charset=utf-8"))
+        .route("/startup.js", page(include_str!("../web/startup.js"), "text/javascript; charset=utf-8"))
+        .route("/system.js", page(include_str!("../web/system.js"), "text/javascript; charset=utf-8"))
+        .route("/project.js", page(include_str!("../web/project.js"), "text/javascript; charset=utf-8"))
+        .route("/hardware.js", page(include_str!("../web/hardware.js"), "text/javascript; charset=utf-8"))
         .route("/assistant.js", page(include_str!("../web/assistant.js"), "text/javascript; charset=utf-8"))
         .route("/chart.js", page(include_str!("../web/chart.js"), "text/javascript; charset=utf-8"))
         .route("/style.css", page(include_str!("../web/style.css"), "text/css; charset=utf-8"))
@@ -272,7 +310,12 @@ async fn expect(State(app): Shared, Json(e): Json<Expect>) -> Reply {
 }
 
 async fn disks(State(app): Shared) -> Reply {
-    Ok(Json(blocking(move || app.hub.disks.state(app.hub.archive())).await?))
+    let deletes = app.hub.config.delete_files;
+    // Windows open on this PC, so they are no use to someone on another device.
+    let here = app.local_only && !cfg!(target_os = "android");
+    let mut v = blocking(move || app.hub.disks.state(app.hub.archive())).await?;
+    v["may"] = json!({ "delete": deletes, "trash": !cfg!(target_os = "android"), "open": here });
+    Ok(Json(v))
 }
 
 /// The physical drives, and what the last search for bad sectors said of each.
@@ -297,6 +340,50 @@ async fn disk_folder(State(app): Shared, Query(p): Query<Place>) -> Reply {
 
 async fn disk_trend(State(app): Shared, Query(p): Query<Place>) -> Reply {
     Ok(Json(blocking(move || app.hub.disks.trend(&p.root, &p.at)).await??))
+}
+
+/// What a file or folder of a scan is now, and whether it may be deleted.
+async fn about_file(State(app): Shared, Query(p): Query<Place>) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.disks.about(&p.root, &p.at)).await??)?))
+}
+
+/// Delete a file or folder. Only the dashboard asks for this, after a question.
+async fn delete_file(State(app): Shared, Json(d): Json<files::Delete>) -> Reply {
+    let on = app.hub.config.delete_files;
+    ensure_that(on, "deleting files is switched off in the settings (delete_files)")?;
+    blocking(move || app.hub.disks.delete(&d)).await??;
+    Ok(Json(json!({})))
+}
+
+fn ensure_that(yes: bool, why: &'static str) -> Result<()> {
+    ensure!(yes, why);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Open {
+    root: PathBuf,
+    #[serde(default)]
+    at: String,
+    /// Show it in its folder instead.
+    #[serde(default)]
+    reveal: bool,
+}
+
+async fn open_file(State(app): Shared, Json(o): Json<Open>) -> Reply {
+    ensure_that(app.local_only, "the window would open on the PC that is monitored, not here")?;
+    let run = move || {
+        let path = app.hub.disks.path(&o.root, &o.at)?;
+        if o.reveal { files::reveal(&path) } else { files::open(&path) }
+    };
+    blocking(run).await??;
+    Ok(Json(json!({})))
+}
+
+/// Scan one folder again without the rest of the drive.
+async fn measure_folder(State(app): Shared, Json(p): Json<Place>) -> Reply {
+    blocking(move || app.hub.disks.measure(&p.root, &p.at)).await??;
+    Ok(Json(json!({})))
 }
 
 async fn scan_disk(State(app): Shared, Json(p): Json<Place>) -> Reply {
@@ -332,6 +419,212 @@ async fn check_surface(State(app): Shared, Json(s): Json<Surface>) -> Reply {
     let ask = app.local_only;
     blocking(move || app.hub.disks.surface.start(&s.drive, s.quick, ask)).await??;
     Ok(Json(json!({})))
+}
+
+/// The partitions of all drives, and whether their file systems have errors on record.
+async fn file_systems(State(app): Shared) -> Reply {
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.disks.book.file_systems()).await??)?))
+}
+
+/// Read all drives with the rights of the administrator.
+async fn read_drives(State(app): Shared) -> Reply {
+    let ask = app.local_only;
+    Ok(Json(serde_json::to_value(
+        blocking(move || app.hub.disks.book.read_all(ask).and_then(|()| app.hub.disks.book.file_systems())).await??,
+    )?))
+}
+
+/// Why partitions cannot be changed through this address, if so.
+fn no_parts(app: &App) -> Option<&'static str> {
+    if !app.local_only {
+        return Some("partitions are only changed from the PC itself");
+    }
+    (!app.hub.config.delete_files).then_some("deleting is switched off in the settings (delete_files)")
+}
+fn may_part(app: &App) -> Result<()> {
+    no_parts(app).map_or(Ok(()), |why| anyhow::bail!(why))
+}
+
+async fn partitions(State(app): Shared) -> Reply {
+    let why = no_parts(&app);
+    let list = move || {
+        let drives = crate::disks::drive::layouts().unwrap_or_default();
+        let drives: Vec<_> =
+            drives.iter().map(|d| json!({ "path": d.path, "model": d.model, "size": d.size, "stick": stick::is_stick(d.path.trim_start_matches("/dev/")) })).collect();
+        let (makers, missing) = parts::makers();
+        let changer = &app.hub.disks.changer;
+        json!({ "drives": drives, "makers": makers, "missing": missing, "kinds": parts::KINDS, "may": why.is_none(),
+            "why": why, "now": changer.state(), "found": *crate::hub::lock(&changer.found) })
+    };
+    Ok(Json(blocking(list).await?))
+}
+
+async fn partitions_now(State(app): Shared) -> Reply {
+    let changer = &app.hub.disks.changer;
+    Ok(Json(json!({ "now": changer.state(), "found": *crate::hub::lock(&changer.found) })))
+}
+
+#[derive(Deserialize)]
+struct Planned {
+    path: String,
+    ops: Vec<parts::Op>,
+}
+
+async fn partitions_preview(State(app): Shared, Json(p): Json<Planned>) -> Reply {
+    // A path in a request from elsewhere must not say which files are there.
+    ensure_that(app.local_only || p.path.starts_with("/dev/"), "images are only opened from the PC itself")?;
+    let view = move || {
+        let mut v = parts::preview(&p.path, &p.ops)?;
+        for x in v.after.parts.iter_mut().filter(|x| x.free.is_none() && x.mounts.is_empty()) {
+            if let Some((free, time)) = x.uuid.as_ref().and_then(|u| app.hub.disks.book.free(u)) {
+                (x.free, x.read) = (Some(free.min(x.size)), Some(time));
+            }
+        }
+        anyhow::Ok(v)
+    };
+    Ok(Json(serde_json::to_value(blocking(view).await??)?))
+}
+
+async fn partitions_apply(State(app): Shared, Json(work): Json<parts::Work>) -> Reply {
+    may_part(&app)?;
+    blocking(move || app.hub.disks.changer.clone().start(work)).await??;
+    Ok(Json(json!({})))
+}
+
+async fn partitions_stop(State(app): Shared) -> Reply {
+    app.hub.disks.changer.stop();
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct OnDrive {
+    path: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    part: u32,
+    #[serde(default)]
+    on: bool,
+    name: Option<String>,
+}
+
+async fn partitions_search(State(app): Shared, Json(p): Json<OnDrive>) -> Reply {
+    may_part(&app)?;
+    blocking(move || app.hub.disks.changer.clone().start_search(p.path)).await??;
+    Ok(Json(json!({})))
+}
+
+async fn partitions_image(State(app): Shared, Json(p): Json<OnDrive>) -> Reply {
+    may_part(&app)?;
+    blocking(move || parts::new_image(&p.path, p.size)).await??;
+    Ok(Json(json!({})))
+}
+
+/// The system is only shown and changed on the PC itself: logs and settings tell too much.
+fn own_pc(app: &App) -> Result<()> {
+    ensure_that(app.local_only, "the system is only shown on the PC itself")
+}
+
+async fn system_view(State(app): Shared) -> Reply {
+    let there = app.local_only && !control::stores().is_empty();
+    let changes = if there { app.hub.control.changes() } else { Vec::new() };
+    Ok(Json(json!({ "there": there, "windows": cfg!(windows), "stores": control::stores(), "changes": changes })))
+}
+async fn system_log(State(app): Shared, Query(q): Query<control::Query>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || control::log(&q)).await??)?))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Spot {
+    own: bool,
+    name: String,
+    store: String,
+    path: String,
+}
+async fn system_services(State(app): Shared, Query(q): Query<Spot>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || control::services(q.own)).await??)?))
+}
+async fn system_service(State(app): Shared, Query(q): Query<Spot>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || control::service(q.own, &q.name)).await??)?))
+}
+async fn system_tree(State(app): Shared, Query(q): Query<Spot>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || control::tree(&q.store, &q.path)).await??)?))
+}
+async fn system_file(State(app): Shared, Query(q): Query<Spot>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(json!({ "text": blocking(move || control::file(&q.path)).await?? })))
+}
+async fn system_plan(State(app): Shared, Json(c): Json<control::Change>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.control.plan(&c)).await??)?))
+}
+async fn system_change(State(app): Shared, Json(c): Json<control::Change>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.control.apply(&c)).await??)?))
+}
+#[derive(Deserialize)]
+struct Back {
+    time: u64,
+}
+async fn system_undo(State(app): Shared, Json(b): Json<Back>) -> Reply {
+    own_pc(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || app.hub.control.undo(b.time)).await??)?))
+}
+
+/// How the PC starts.
+async fn startup_view(State(app): Shared) -> Reply {
+    let may = app.local_only;
+    let mut v = blocking(move || app.hub.disks.starter.view()).await??;
+    v["may"] = json!(may);
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct Fixes {
+    fixes: Vec<startup::Fix>,
+}
+
+async fn startup_preview(State(app): Shared, Json(p): Json<Fixes>) -> Reply {
+    Ok(Json(json!({ "steps": blocking(move || app.hub.disks.starter.steps(&p.fixes)).await?? })))
+}
+
+/// Repair, or with no repairs only look, as the administrator.
+async fn startup_apply(State(app): Shared, Json(p): Json<Fixes>) -> Reply {
+    ensure_that(app.local_only, "how the PC starts is only changed from the PC itself")?;
+    blocking(move || app.hub.disks.starter.clone().start(p.fixes)).await??;
+    Ok(Json(json!({})))
+}
+
+/// Folders and images of drives in a folder, to choose one.
+async fn partitions_files(State(app): Shared, Query(p): Query<OnDrive>) -> Reply {
+    may_part(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || stick::browse(&p.path)).await??)?))
+}
+
+async fn partitions_inspect(State(app): Shared, Json(p): Json<OnDrive>) -> Reply {
+    may_part(&app)?;
+    Ok(Json(serde_json::to_value(blocking(move || stick::inspect(&p.path)).await??)?))
+}
+
+async fn partitions_mount(State(app): Shared, Json(p): Json<OnDrive>) -> Reply {
+    may_part(&app)?;
+    Ok(Json(json!({ "said": blocking(move || parts::mount(&p.path, p.part, p.on)).await?? })))
+}
+
+async fn partitions_saved(State(app): Shared, Query(p): Query<OnDrive>) -> Reply {
+    let read = move || {
+        let changer = &app.hub.disks.changer;
+        anyhow::Ok(match p.name {
+            Some(n) => json!({ "script": changer.script(&n)? }),
+            None => json!({ "names": changer.saved(&p.path) }),
+        })
+    };
+    Ok(Json(blocking(read).await??))
 }
 
 async fn stop_surface(State(app): Shared) -> Reply {
@@ -458,7 +751,33 @@ async fn export_history(State(app): Shared, Json(q): Json<ExportHistory>) -> Res
 }
 
 async fn info(State(app): Shared) -> Reply {
-    blocking(move || app.bench.hardware()).await.map(Json)
+    blocking(move || app.bench.hardware(false)).await.map(Json)
+}
+
+/// Read the hardware again, for what was plugged in since.
+async fn info_again(State(app): Shared) -> Reply {
+    blocking(move || app.bench.hardware(true)).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct Which {
+    section: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// All that is known of one device of the hardware list.
+async fn device(State(app): Shared, Query(w): Query<Which>) -> Reply {
+    let read = move || {
+        let (list, drivers) = (app.bench.hardware(false), app.bench.scan(false));
+        let mut d = crate::details::of(&list, &drivers.devices, &w.section, &w.name)?;
+        if cfg!(target_os = "linux") && d.section == "Drives" {
+            // An empty optical drive has none of this.
+            d.drive = app.hub.disks.book.drive(&format!("/dev/{}", d.name)).ok();
+        }
+        anyhow::Ok(d)
+    };
+    Ok(Json(serde_json::to_value(blocking(read).await??)?))
 }
 
 async fn drivers(State(app): Shared) -> Reply {
@@ -572,6 +891,96 @@ async fn stop_log(State(app): Shared) -> Reply {
 async fn reset(State(app): Shared) -> Reply {
     app.hub.reset_stats();
     Ok(Json(json!({})))
+}
+
+fn no_test(app: &App) -> Result<()> {
+    ensure!(app.runner.progress().is_none(), "wait until the tests are done, or stop them");
+    Ok(())
+}
+
+async fn project_view(State(app): Shared) -> Reply {
+    Ok(Json(json!({ "open": app.hub.project(), "interval_ms": app.hub.interval_ms() })))
+}
+
+#[derive(Deserialize)]
+struct Text {
+    text: String,
+}
+
+/// What is in a project file, and what is different here.
+async fn project_check(State(app): Shared, Json(t): Json<Text>) -> Reply {
+    let look = move || {
+        let p = Project::read(&t.text)?;
+        let said = p.differences(&app.hub.current().1, &project::hardware(), Some(stress::gpus().len()));
+        anyhow::Ok(json!({ "project": p, "differences": said }))
+    };
+    Ok(Json(blocking(look).await??))
+}
+
+async fn project_open(State(app): Shared, Json(t): Json<Text>) -> Reply {
+    no_test(&app)?;
+    let p = Project::read(&t.text)?;
+    app.hub.open_project(p, true)?;
+    project_view(State(app)).await
+}
+
+async fn project_close(State(app): Shared) -> Reply {
+    no_test(&app)?;
+    app.hub.close_project()?;
+    Ok(Json(json!({})))
+}
+
+/// The page knows the graphs and the runs; the rest is known here.
+#[derive(Deserialize)]
+struct NewProject {
+    name: String,
+    notes: String,
+    interval_ms: u64,
+    /// Only these sensors in the log, or all that are here.
+    log: Option<Vec<String>>,
+    graphs: project::Graphs,
+    pause: u64,
+    runs: Vec<stress::Config>,
+}
+
+async fn project_export(State(app): Shared, Json(n): Json<NewProject>) -> Result<Response, Error> {
+    let make = move || {
+        let readings = app.hub.current().1;
+        let available = readings.iter().find(|r| r.id == "memory/available").map_or(0, |r| r.value as u64);
+        let mut p = Project {
+            name: n.name,
+            notes: n.notes,
+            made: project::Made {
+                program: env!("CARGO_PKG_VERSION").into(),
+                date: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+                hardware: project::hardware(),
+            },
+            interval_ms: n.interval_ms,
+            log: project::Log { sensors: n.log.unwrap_or_else(|| readings.iter().map(|r| r.id.clone()).collect()) },
+            graphs: n.graphs,
+            sensors: app.hub.tuning(),
+            alerts: app.hub.alert_rules().0,
+            tests: project::Tests { pause: n.pause, runs: n.runs },
+            ..Project::default()
+        };
+        let mut seen = std::collections::HashSet::new();
+        p.log.sensors.retain(|i| seen.insert(i.clone()));
+        p.pin(available);
+        p.validate()?;
+        anyhow::Ok((p.write()?, p.file_name()))
+    };
+    let (text, name) = blocking(make).await??;
+    // Only plain letters are safe in a header.
+    let name: String = name.chars().map(|c| if c.is_ascii() { c } else { '_' }).collect();
+    let headers = [
+        (header::CONTENT_TYPE, "application/yaml; charset=utf-8".to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.yaml\"")),
+    ];
+    Ok((headers, text).into_response())
+}
+
+async fn project_measure(State(app): Shared) -> Reply {
+    Ok(Json(json!({ "path": app.runner.measure()? })))
 }
 
 /// What can be tested here.
@@ -708,10 +1117,17 @@ mod tests {
     /// The dashboard also runs below a path of another server, so an address must not start at the root.
     #[test]
     fn the_dashboard_asks_with_relative_addresses() {
+        let mut names = std::collections::HashMap::new();
         for (name, text) in [
             ("index.html", include_str!("../web/index.html")),
             ("app.js", include_str!("../web/app.js")),
             ("disks.js", include_str!("../web/disks.js")),
+            ("hardware.js", include_str!("../web/hardware.js")),
+            ("parts.js", include_str!("../web/parts.js")),
+            ("stick.js", include_str!("../web/stick.js")),
+            ("system.js", include_str!("../web/system.js")),
+            ("project.js", include_str!("../web/project.js")),
+            ("startup.js", include_str!("../web/startup.js")),
             ("ui.js", include_str!("../web/ui.js")),
             ("usage.js", include_str!("../web/usage.js")),
             ("memory.js", include_str!("../web/memory.js")),
@@ -719,6 +1135,15 @@ mod tests {
             ("assistant.js", include_str!("../web/assistant.js")),
             ("chart.js", include_str!("../web/chart.js")),
         ] {
+            // The scripts share one page: a name that two of them declare stops the second from loading.
+            for line in text.lines().filter(|_| name.ends_with(".js")) {
+                let words = ["let ", "const ", "class ", "function ", "async function "];
+                let Some(rest) = words.iter().find_map(|w| line.strip_prefix(w)) else { continue };
+                let word = rest.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')).next().unwrap_or("");
+                if let Some(other) = names.insert(word, name).filter(|_| !word.is_empty()) {
+                    panic!("{name} and {other} both declare {word}");
+                }
+            }
             for start in ["\"/api", "'/api", "`/api", "src=\"/", "href=\"/"] {
                 assert!(!text.contains(start), "{name} has an address that starts with {start}");
             }
@@ -744,23 +1169,28 @@ mod tests {
         assert_eq!(status(app.clone(), "POST", "/api/stats/reset", &[local]).await, 403);
         assert_eq!(status(app.clone(), "POST", "/api/programs/end", &[local]).await, 403);
         assert_eq!(status(app.clone(), "POST", "/api/memory/unload", &[local]).await, 403);
+        assert_eq!(status(app.clone(), "DELETE", "/api/disks/file", &[local]).await, 403);
+        assert_eq!(status(app.clone(), "POST", "/api/disks/file/open", &[local]).await, 403);
         assert_eq!(status(app, "POST", "/api/stats/reset", &[local, ("x-system-monitor", "1")]).await, 200);
     }
 
     #[tokio::test]
-    async fn ending_programs_can_be_switched_off() {
+    async fn ending_programs_and_deleting_files_can_be_switched_off() {
         let hub = Hub::new(crate::config::Config {
             data_dir: std::env::temp_dir().join("system-monitor-none"),
             end_programs: false,
+            delete_files: false,
             ..Default::default()
         });
         let options = Options { address: "127.0.0.1".parse().unwrap(), port: 0, token: None };
         let app = router(hub.clone(), Runner::new(hub), options);
-        for (path, body) in [
-            ("/api/programs/end", r#"{"pid":1,"started":1}"#),
-            ("/api/memory/unload", r#"{"url":"http://127.0.0.1:1"}"#),
+        for (method, path, body) in [
+            ("POST", "/api/programs/end", r#"{"pid":1,"started":1}"#),
+            ("POST", "/api/memory/unload", r#"{"url":"http://127.0.0.1:1"}"#),
+            ("DELETE", "/api/disks/file", r#"{"root":"/tmp","at":"x","mark":"","forever":true}"#),
         ] {
-            let r = Request::post(path).header("host", "localhost").header("x-system-monitor", "1");
+            let r =
+                Request::builder().method(method).uri(path).header("host", "localhost").header("x-system-monitor", "1");
             let r = r.header("content-type", "application/json").body(Body::from(body)).unwrap();
             let r = app.clone().oneshot(r).await.unwrap();
             assert_eq!(r.status().as_u16(), 400);

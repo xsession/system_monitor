@@ -23,6 +23,7 @@
     <button id="stop-test" class="danger" hidden>Stop</button>
   </div>
   <div class="group right">
+    <button id="project" aria-pressed="false" title="Save and open all settings of a measurement">Project</button><input id="project-file" type="file" accept=".yaml,.yml" hidden>
     <button id="system-report" title="Hardware, drivers and sensors in one web page">Save report</button>
     <button id="ai" aria-pressed="false" title="Ask the assistant about this PC (Alt+A)">AI</button>
     <button id="theme" title="Switch between light and dark">Theme</button>
@@ -32,7 +33,7 @@
 <div id="banner" role="alert" hidden></div>
 <main>
   <section id="overview" class="page">
-    <div id="tiles"></div>
+    <div id="tiles-box"><div id="tiles"></div></div>
     <div class="grid3">
       <div class="panel"><h2>CPU threads <span id="cpu-summary"></span></h2><div class="body"><div id="threads"></div></div></div>
       <div class="panel"><h2>Programs</h2><div class="body"><table id="processes"></table></div></div>
@@ -223,6 +224,25 @@
   </section>
 
   <section id="disks" class="page column" hidden>
+    <div id="disk-views" class="bar" role="group" aria-label="View"><button type="button" data-view="space">Space</button><button type="button" data-view="parts">Partitions</button><button type="button" data-view="stick">Boot stick</button><button type="button" data-view="startup">Start-up</button></div>
+    <div id="parts-view" class="column">
+      <div class="panel">
+        <div class="bar"><h2>Partitions</h2><select id="pt-drive" aria-label="Drive"></select><button type="button" id="pt-again">Look again</button><span class="spacer"></span><button type="button" id="pt-open">Open an image…</button><button type="button" id="pt-new">New image…</button></div>
+        <div id="pt-body"></div>
+      </div>
+      <div class="panel" id="pt-plan" hidden>
+        <div class="bar"><h2>Planned, not done yet</h2><span class="spacer"></span><button type="button" id="pt-undo">Undo the last</button><button type="button" id="pt-clear">Drop all</button><button type="button" id="pt-apply" class="danger"></button></div>
+        <ol id="pt-steps" class="pt-list"></ol>
+      </div>
+    </div>
+    <div id="startup-view" class="column"></div>
+    <div id="stick-view" class="column">
+      <div class="panel">
+        <div class="bar"><h2>Boot stick</h2><span class="note">A USB stick or memory card that installs or starts a system</span></div>
+        <form id="st-form" class="body"></form>
+      </div>
+    </div>
+    <div class="panel" id="pt-job" hidden></div>
     <div class="panel">
       <div class="bar"><h2>Drives</h2><span class="spacer"></span>
         <form id="scan-form" class="bar"><input id="scan-folder" placeholder="/home, or any other folder" aria-label="Folder to scan" size="30" required spellcheck="false"><button>Scan folder</button></form></div>
@@ -243,6 +263,10 @@
           <div class="bar"><h2>Growth</h2><span id="growth-sum" class="mono signal"></span><span class="spacer"></span><label id="since-label">since <select id="since"></select></label></div>
           <div id="trend" class="plot"></div><div id="trend-keys" class="legend"></div>
           <div class="body"><table id="areas" class="lines"></table></div>
+        </div>
+        <div class="panel" id="fs-panel" hidden>
+          <div class="bar"><h2>File systems</h2><span id="fs-sum" role="status"></span><span class="spacer"></span><button id="fs-read" title="Reads the error records of all file systems and the counters of all drives. Nothing is written">Read all (password)</button></div>
+          <div class="body"><table id="fs-table" class="lines"></table></div>
         </div>
         <div class="panel" id="surface-panel">
           <div class="bar"><h2>Bad sectors</h2><select id="surface-drive" aria-label="Drive to check"></select>
@@ -270,7 +294,34 @@
     <div class="panel"><h2>History</h2><div id="events" class="body"></div></div>
   </section>
 
-  <section id="hardware" class="page" hidden><div id="hardware-list"></div></section>
+  <section id="system" class="page column" hidden>
+    <p id="system-none" class="panel su-note" hidden>The system is only shown on the PC itself, with Linux or Windows.</p>
+    <div id="system-views" class="bar" role="group" aria-label="View"><button type="button" data-view="log">Log</button><button type="button" data-view="services">Services</button><button type="button" data-view="settings">Settings</button><button type="button" data-view="changes">Changes</button></div>
+    <div id="system-body">
+      <div data-view="log" class="panel sy-fill"><div id="sy-bar" class="bar"></div><p id="sy-note" class="note su-note" hidden></p><div id="sy-log" class="mono"></div></div>
+      <div data-view="services" class="sy-two" hidden>
+        <div class="panel sy-fill"><div class="bar"><input id="sy-find" type="search" placeholder="Search services" aria-label="Search services"><select id="sy-kind" aria-label="Kind"><option value=".service">Services</option><option value=".timer">Timers</option><option value=".socket">Sockets</option><option value=".mount">Mounts</option><option value=".target">Targets</option><option value="">All kinds</option></select>
+          <label><input id="sy-running" type="checkbox"> Only active</label><label><input id="sy-own" type="checkbox"> Mine</label><button type="button" id="sy-again">Read again</button><span class="spacer"></span><span id="sy-count" class="note"></span></div>
+          <div class="sy-scroll"><table><thead><tr><th>State</th><th>Name</th><th>What it is</th><th>Starts</th></tr></thead><tbody id="sy-services"></tbody></table></div></div>
+        <aside class="panel" id="sy-service" aria-label="Details of the service"></aside>
+      </div>
+      <div data-view="settings" class="sy-two sy-left" hidden>
+        <div class="panel sy-fill" id="sy-left"><div class="bar"><select id="sy-store" aria-label="Settings of"></select></div><div id="sy-tree" class="sy-scroll"></div></div>
+        <div class="panel sy-fill"><form id="sy-go" class="bar"><input id="sy-place" aria-label="Place" spellcheck="false"><button>Go</button><button type="button" id="sy-newkey">New key…</button><button type="button" id="sy-newvalue">New value…</button></form>
+          <div class="sy-scroll"><table><thead><tr><th>Name</th><th>Kind</th><th>Value</th></tr></thead><tbody id="sy-values"></tbody></table></div></div>
+      </div>
+      <div data-view="changes" class="panel sy-fill" hidden><div class="bar"><h2>Changed from here</h2></div><div class="sy-scroll"><table><tbody id="sy-changes"></tbody></table></div></div>
+    </div>
+  </section>
+
+  <section id="hardware" class="page split" hidden>
+    <div class="column">
+      <div class="panel bar"><button id="hardware-again" title="Finds what was plugged in or taken out since">Read again</button>
+        <input id="hardware-filter" type="search" placeholder="Search hardware" aria-label="Search hardware"></div>
+      <div id="hardware-list"></div>
+    </div>
+    <aside class="panel" id="device-bar" aria-label="Details of the device"><div class="body" id="device"></div></aside>
+  </section>
 </main>
 <aside id="chat" aria-label="Assistant" hidden>
   <div class="bar"><h2>Assistant</h2><span id="chat-model" class="mono signal"></span><span class="spacer"></span>
@@ -319,6 +370,12 @@
 <script src="usage.js"></script>
 <script src="quick.js"></script>
 <script src="disks.js"></script>
+<script src="hardware.js"></script>
+<script src="parts.js"></script>
+<script src="startup.js"></script>
+<script src="system.js"></script>
+<script src="stick.js"></script>
+<script src="project.js"></script>
 <script src="memory.js"></script>
 <script src="assistant.js"></script>
 </body>

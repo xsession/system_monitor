@@ -1,6 +1,7 @@
 "use strict";
 // The Disks page: what takes the space, how fast it grows, and the search for
-// bad sectors. Nothing here deletes a file.
+// bad sectors. A file is only deleted from the menu behind the right mouse
+// button, after a question.
 
 let disks = null, look = null, surfaceDrives = null;
 /** The folder on show: the scanned folder, the names below it, and the scan to compare with. */
@@ -25,6 +26,7 @@ async function loadDisks() {
   disks = state;
   surfaceDrives = drives;
   renderDisks();
+  loadFileSystems().catch(() => {});
   const known = disks.scans.some((s) => s.root === spot?.root);
   const latest = [...disks.scans].sort((a, b) => b.time - a.time)[0];
   if (known) await openFolder(spot.root, spot.at, spot.since);
@@ -118,6 +120,87 @@ function renderScan() {
     el("span", { class: "mono signal" }, `${size(r.bytes)}${v ? ` of ${size(v.used)}` : ""} · ${r.files.toLocaleString()} files`),
     v ? el("div", { class: "meter" }, el("i", { style: `width:${Math.min(100, (r.bytes / v.used) * 100)}%` })) : null,
     el("button", { class: "danger", onclick: act(() => api("api/disks/scan", "DELETE")) }, "Stop"));
+}
+
+// ---------------------------------------------------------------- one file or folder
+
+/** Show the open folder again after something in it changed, or the one around it if it is gone. */
+async function showAgain() {
+  disks = await api("api/disks");
+  renderDisks();
+  let at = look.at;
+  for (;;) {
+    try { return await openFolder(look.root, at, spot.since); } catch (e) {
+      if (!at) throw e;
+      at = at.split("/").slice(0, -1).join("/");
+    }
+  }
+}
+const aboutFile = (root, at) => api(`api/disks/file?${new URLSearchParams({ root, at })}`);
+const openFile = (root, at, reveal) => api("api/disks/file/open", "POST", { root, at, reveal });
+
+/** How much is in it, in words. */
+function contents(a) {
+  const n = (v, one, many) => `${v.toLocaleString()} ${v === 1 ? one : many}`;
+  if (!a.folder) return size(a.size);
+  return `${a.partly ? "more than " : ""}${size(a.size)} in ${n(a.files, "file", "files")}${a.folders ? ` and ${n(a.folders, "folder", "folders")}` : ""}`;
+}
+
+async function deleteFile(at, forever) {
+  const root = look.root, a = await aboutFile(root, at), name = at.split("/").at(-1);
+  if (a.kept) throw new Error(`${name} cannot be deleted from here: ${a.kept}.`);
+  const lines = [a.path, `${contents(a)}, last changed ${a.changed ? new Date(a.changed * 1000).toLocaleString() : "at an unknown time"}.`];
+  if (a.names > 1) lines.push(`${a.names} names lead to this file. The room gets free only when the last of them is deleted.`);
+  lines.push(forever ? "It is deleted at once and cannot be brought back." : "You can bring it back from the trash. The room gets free only when you empty the trash.");
+  if (!await askFirst({ heading: forever ? `Delete ${name} for good?` : `Move ${name} to the trash?`, lines, yes: forever ? "Delete for good" : "Move to the trash" })) return;
+  notice(forever ? `Deleting ${name}…` : `Moving ${name} to the trash…`);
+  try {
+    await api("api/disks/file", "DELETE", { root, at, mark: a.mark, forever });
+    notice(forever ? `${name} is deleted.` : `${name} is in the trash.`);
+  } finally {
+    // It may have worked in part.
+    if (look?.root === root) await showAgain();
+  }
+}
+
+async function measureAgain(at) {
+  notice(`Measuring ${at}…`);
+  await api("api/disks/measure", "POST", { root: look.root, at });
+  await showAgain();
+  notice(`${at} is measured again.`);
+}
+
+async function showProperties(at) {
+  const a = await aboutFile(look.root, at), time = (t) => (t ? new Date(t * 1000).toLocaleString() : null);
+  const rows = [["Path", a.path], ["Kind", a.folder ? "Folder" : "File"], ["Takes", contents(a)], ["Length", a.length !== a.size ? `${a.length.toLocaleString()} bytes` : null],
+    ["Changed", time(a.changed)], ["Created", time(a.created)], ["Owner", a.owner], ["Rights", a.rights], ["Names", a.names > 1 ? `${a.names} names lead to this file` : null],
+    ["Write-protected", a.read_only ? "Yes" : null], ["Trash", a.in_trash ? "It is in the trash" : null], ["Protected", a.kept ? `Not deleted from here: ${a.kept}` : null]].filter(([, v]) => v);
+  const dialog = el("dialog", { class: "ask about", "aria-label": `Properties of ${at}` }, el("b", {}, at.split("/").at(-1)),
+    el("table", {}, el("tbody", {}, ...rows.map(([k, v]) => el("tr", {}, el("th", { scope: "row" }, k), el("td", {}, v))))));
+  dialog.append(el("div", { class: "bar" }, el("span", { class: "spacer" }), el("button", { type: "button", onclick: () => dialog.close() }, "Close")));
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+const PROGRAM = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|hta|lnk|url|reg|cpl|jar|sh|run|desktop|appimage|app|command|pkg|py)$/i;
+
+/** What a right click offers for a file or folder of the scan. */
+function fileItems(at, folder) {
+  const { root } = look, may = disks.may, name = at.split("/").at(-1);
+  const away = may.open ? undefined : "The window would open on the PC that is monitored, not here";
+  const off = may.delete ? undefined : "Deleting is switched off in the settings (delete_files)";
+  const binned = /(^|\/)(Trash|\.Trash-\d+)\/files\/|(^|\/)\$recycle\.bin\//i.test(`${fullPath(at)}`);
+  return [
+    folder ? { text: "Open", run: () => openFolder(root, at, spot.since) } : { text: "Open with its program", disabled: !may.open || PROGRAM.test(name), why: away ?? (PROGRAM.test(name) ? "Opening it would start a program" : undefined), run: () => openFile(root, at, false) },
+    { text: "Show in the file manager", disabled: !may.open, why: away, run: () => openFile(root, at, true) },
+    ...(folder ? [{ text: "Measure again", disabled: Boolean(disks.running), why: disks.running ? "A scan is running" : "Scans this folder only", run: () => measureAgain(at) }] : []),
+    { text: "Properties…", run: () => showProperties(at) },
+    null, copyItem("Copy path", fullPath(at)), copyItem("Copy name", name),
+    null,
+    ...(may.trash && !binned ? [{ text: "Move to the trash…", danger: true, disabled: !may.delete, why: off, run: () => deleteFile(at, false) }] : []),
+    { text: "Delete for good…", danger: true, disabled: !may.delete, why: off, run: () => deleteFile(at, true) },
+  ];
 }
 
 // ---------------------------------------------------------------- one folder
@@ -253,7 +336,7 @@ function drawMap() {
   const host = $("map");
   if (!look || !host.clientWidth) return;
   for (const b of $("map-tint").children) b.setAttribute("aria-pressed", String(b.dataset.tint === mapTint));
-  const width = host.clientWidth, height = 340;
+  const width = host.clientWidth, height = drawnHeight(host, "--map", 340);
   const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "img", "aria-label": `Map of ${look.path}: the same as the list, as boxes` });
   const letters = (px) => Math.floor((px - 6) / 6.1);
   const draw = (parts, box, at, total, files) => {
@@ -304,6 +387,29 @@ function drawMap() {
     : look.since ? [key("var(--s2)", "Grew"), key("var(--s1)", "Shrank"), key("var(--axis)", "The same, or not known"), el("span", {}, `since ${new Date(look.since).toLocaleString()}`)]
     : [el("span", {}, "Growth shows from the second scan on.")]));
 }
+
+// ---------------------------------------------------------------- file systems
+
+let fileSystems = null;
+async function loadFileSystems(read) {
+  fileSystems = await api("api/disks/filesystems", read ? "POST" : "GET");
+  renderFileSystems();
+}
+function renderFileSystems() {
+  const all = fileSystems.flatMap((d) => d.parts.filter((p) => p.fs && p.check.state !== "none").map((p) => ({ ...p, drive: d })));
+  const rank = { errors: 0, dirty: 1, unknown: 2, ok: 3 };
+  all.sort((a, b) => rank[a.check.state] - rank[b.check.state]);
+  const n = (s) => all.filter((p) => p.check.state === s).length, bad = n("errors") + n("dirty"), closed = n("unknown");
+  $("fs-panel").hidden = !all.length;
+  $("fs-sum").replaceChildren(bad ? badge(["critical", "✕", `${bad} of ${all.length} with errors or in need of a check`]) : closed ? badge(["muted", "?", `No errors in ${all.length - closed} of ${all.length}; ${closed} not read`]) : badge(["good", "✓", "No errors in any"]));
+  $("fs-table").replaceChildren(head("Partition", "Errors", "Where", "Drive"), el("tbody", {}, ...all.map((p) => el("tr", { class: "data", "data-drive": p.drive.path.slice(5) },
+    el("td", {}, p.name, el("small", {}, ` ${p.fs}`)), 
+    el("td", { title: p.check.read ? `Read ${new Date(p.check.read).toLocaleString()}` : p.check.text }, badge([...FS_STATE[p.check.state].slice(0, 2), p.check.state === "unknown" ? "Not read" : p.check.text])),
+    el("td", {}, p.mounts[0] ?? p.label ?? "not mounted"), el("td", { class: "muted" }, p.drive.model)))));
+}
+$("fs-read").onclick = act(async () => { notice("The system asks for your password in a window of its own."); await loadFileSystems(true); });
+menuFor("#fs-table tr[data-drive]", (e) => ({ heading: e.cells[0].innerText.trim(), items: [
+  { text: "Show the drive's details", run: async () => { showPage("hardware"); await loadHardware(); await showDevice("Drives", e.dataset.drive); } }, copyItem("Copy row", [...e.cells].map((c) => c.innerText.trim()).join("\t"))] }));
 
 // ---------------------------------------------------------------- bad sectors
 

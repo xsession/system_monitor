@@ -332,13 +332,20 @@ impl Engine {
                 checks.extend(gone.map(|(_, r)| (r.clone(), true)));
             }
             // An alert on a sensor that is gone for good must not stay up for ever.
+            let mut ended = Vec::new();
             self.states.retain(|(i, id), state| {
                 if *i != index || rule.op == Op::Missing || readings.iter().any(|r| r.id == *id) {
                     state.absent_since = None;
                     return true;
                 }
-                now.saturating_sub(*state.absent_since.get_or_insert(now)) < 300_000
+                let stays = now.saturating_sub(*state.absent_since.get_or_insert(now)) < 300_000;
+                if !stays {
+                    // Written down, or the next start would bring it back.
+                    ended.extend(state.active.take().map(|e| Event { time: now, raised: false, ..e }));
+                }
+                stays
             });
+            fired.extend(ended);
             for (r, breached) in &checks {
                 let state = self.states.entry((index, r.id.clone())).or_default();
                 let breached = *breached;

@@ -149,6 +149,88 @@ impl Tree {
         })
     }
 
+    /// The same tree with one folder or listed file taken out, or with a newer scan of the
+    /// folder in its place. None if there is nothing of that name.
+    pub fn changed(&self, at: &str, newer: Option<&Tree>) -> Option<Tree> {
+        let (around, name) = at.rsplit_once('/').unwrap_or(("", at));
+        let around = self.find(around)?;
+        let folder = self.find(at).filter(|f| *f != 0);
+        let file = self.files_in(around).iter().find(|f| folder.is_none() && *f.name == *name);
+        if folder.is_none() && file.is_none() {
+            return None;
+        }
+        // Folders are added up again at the end, so take them apart first.
+        let mut own = self.folders.clone();
+        for (i, f) in self.folders.iter().enumerate().skip(1) {
+            let up = &mut own[f.parent as usize];
+            up.size = up.size.saturating_sub(self.folders[i].size);
+            up.files = up.files.saturating_sub(f.files);
+            up.kinds.iter_mut().zip(f.kinds).for_each(|(a, b)| *a = (*a - b).max(0.0));
+        }
+        if let Some(file) = file {
+            let up = &mut own[around as usize];
+            up.size = up.size.saturating_sub(file.size);
+            up.files = up.files.saturating_sub(1);
+            let kind = &mut up.kinds[file.kind as usize];
+            *kind = (*kind - file.size as f32).max(0.0);
+        }
+        let mut place = vec![Some(0); own.len()];
+        let mut folders: Vec<Folder> = Vec::with_capacity(own.len());
+        for (i, mut f) in own.into_iter().enumerate() {
+            let parent = place[f.parent as usize].filter(|_| Some(i as u32) != folder || newer.is_some());
+            // What was in a folder that is replaced comes from the newer scan.
+            let replaced = Some(f.parent) == folder && i != 0;
+            let Some(parent) = parent.filter(|_| !replaced) else {
+                place[i] = None;
+                continue;
+            };
+            place[i] = Some(folders.len() as u32);
+            f.parent = parent;
+            folders.push(f);
+        }
+        let mut files: Vec<File> = Vec::with_capacity(self.files.len());
+        for f in &self.files {
+            let gone = Some(f.folder) == folder || file.is_some_and(|x| std::ptr::eq(x, f));
+            if let Some(folder) = place[f.folder as usize].filter(|_| !gone) {
+                files.push(File { folder, ..f.clone() });
+            }
+        }
+        if let (Some(newer), Some(top)) = (newer, folder.and_then(|f| place[f as usize])) {
+            let shift = folders.len() as u32 - 1;
+            let to = |i: u32| if i == 0 { top } else { i + shift };
+            for (i, f) in newer.folders.iter().enumerate() {
+                let mut f = f.clone();
+                for c in newer.children(i as u32) {
+                    let c = &newer.folders[*c as usize];
+                    f.size = f.size.saturating_sub(c.size);
+                    f.files = f.files.saturating_sub(c.files);
+                    f.kinds.iter_mut().zip(c.kinds).for_each(|(a, b)| *a = (*a - b).max(0.0));
+                }
+                f.parent = to(f.parent);
+                if i == 0 {
+                    let old = &mut folders[top as usize];
+                    *old = Folder { name: old.name.clone(), parent: old.parent, ..f };
+                } else {
+                    folders.push(f);
+                }
+            }
+            files.extend(newer.files.iter().map(|f| File { folder: to(f.folder), ..f.clone() }));
+        }
+        let tree = Tree {
+            root: self.root.clone(),
+            time: self.time,
+            seconds: self.seconds,
+            folders,
+            files,
+            denied: self.denied,
+            denied_some: self.denied_some.clone(),
+            elsewhere: self.elsewhere.clone(),
+            brief: self.brief,
+            ..Tree::default()
+        };
+        Some(tree.finish())
+    }
+
     /// The names below the root that lead to a folder, joined with "/".
     pub fn at(&self, mut folder: u32) -> String {
         let mut names = Vec::new();
@@ -243,12 +325,12 @@ fn place(_: &Metadata) -> (u64, Option<u64>) {
 
 /// What a file really takes. A file with holes takes less than its length.
 #[cfg(unix)]
-fn taken(m: &Metadata) -> u64 {
+pub(super) fn taken(m: &Metadata) -> u64 {
     std::os::unix::fs::MetadataExt::blocks(m) * 512
 }
 
 #[cfg(windows)]
-fn taken(m: &Metadata) -> u64 {
+pub(super) fn taken(m: &Metadata) -> u64 {
     // A file that OneDrive and the like keep online takes no room here.
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
@@ -257,7 +339,7 @@ fn taken(m: &Metadata) -> u64 {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn taken(m: &Metadata) -> u64 {
+pub(super) fn taken(m: &Metadata) -> u64 {
     m.len()
 }
 
